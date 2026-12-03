@@ -1,0 +1,26 @@
+# Virtual environments & build artifacts
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets & experiment tracking
+.env
+wandb/
+
+# Raw GIS downloads & transient outputs
+data/raw/
+outputs/*.html
+outputs/*.png
+
+# IDE & OS files
+.idea/
+.DS_Store

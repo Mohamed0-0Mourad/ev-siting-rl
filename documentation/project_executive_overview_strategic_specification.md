@@ -1,0 +1,81 @@
+# Project Executive Overview & Strategic Specification
+
+**Course:** DSAI 402 — Reinforcement Learning (Fall 2026)  
+**Institution:** Zewail City of Science and Technology (Department of Data Science & Artificial Intelligence)  
+**Project Track:** **Innovator / Entrepreneur Track**  
+**Team Structure:** 2 Undergraduate Students (DSAI)  
+**Domain Mentor:** Dr. Ahmed Sayed Abdelsamea (Mathematical Optimization / Operations Research; Graduation Project Co-Supervisor)  
+
+---
+
+## 1. Executive Summary
+
+This project develops an intelligent, Reinforcement Learning-based decision-support prototype for multi-phase urban Electric Vehicle (EV) charging network expansion across West Cairo (**Sheikh Zayed City** and **6th of October City**). By framing infrastructure rollout as a sequential decision-making process under capital expenditure (CAPEX) and electrical grid constraints, our system jointly determines **where** to locate new stations (siting) and **what charging tier** to deploy (sizing: neighborhood Level 2 AC hubs vs. highway DC Fast Chargers).
+
+Beyond delivering a commercial prototype, feasibility memo, and pitch presentation for the Innovator Track, this project serves as a strategic architectural foundation for our upcoming **Multi-Objective Telecom Base Station Placement** graduation project.
+
+---
+
+## 2. Problem Statement
+
+As EV adoption accelerates in Egypt, Charge Point Operators (CPOs) and master-planned urban developers face a high-stakes capital allocation challenge across growing urban corridors:
+
+* **Spatial Demand Mismatch:** Charging demand is unevenly split between residential neighborhoods (overnight/long-dwell charging) and major arterial corridors or commercial hubs (rapid on-the-go charging).
+* **Grid & Infrastructure Constraints:** Deploying high-power DC Fast Chargers far from electrical substations triggers prohibitive trenching and transformer upgrade expenses, while urban building footprints limit viable sites.
+* **Limitations of Current Approaches:** Operators currently rely on ad-hoc real estate partnerships and myopic, single-step site selection. These static approaches cluster chargers in saturated retail hubs, cannibalize utilization across nearby stations, and misallocate budget across charger tiers.
+
+---
+
+## 3. Study Area & Spatial Scope
+
+* **Target Region:** A $\sim 10\text{ km} \times 10\text{ km}$ urban corridor spanning the boundary between **Sheikh Zayed** and **6th of October** (`[30.9125°E, 29.9491°N, 31.0233°E, 30.0490°N]`).
+* **Strategic Significance:** Captures high-traffic arterial highways (**26th of July Corridor** and **Waslet Dahshur**), dense residential compounds, commercial centers, fuel station clusters, and active competitor charging points.
+* **Spatial Representation:** Modeled as a $25 \times 25$ grid of candidate zones ($\sim 400\text{ m}$ block resolution), with all physical, economic, and reward parameters decoupled in an external configuration file to support scenario testing and sensitivity analysis.
+
+---
+
+## 4. Targeted Problem Formulation
+
+We formulate EV charging expansion as a **Constructive, Budget-Constrained Dual-Tier Siting and Sizing Markov Decision Process (MDP)**:
+
+* **Sequential Decision Flow:** Starting from the existing charging landscape and a fixed deployment budget, the agent incrementally selects candidate zones and charger tiers step-by-step until the budget is exhausted.
+* **State Representation:** Captures the remaining unserved charging demand across the city, location-specific installation and grid-connection costs for each charger tier, existing and newly placed stations, site buildability masks, and remaining budget.
+* **Decision Space & Feasibility:** At each step, the agent chooses both a candidate zone and a power tier—**Tier 1 (Neighborhood Level 2 AC Hub)** for localized residential coverage or **Tier 2 (Corridor DC Fast Charger)** for wide-catchment highway/commercial throughput—subject to strict feasibility rules preventing invalid or over-budget placements.
+* **Multi-Objective Trade-Off:** Each placement rewards newly captured unserved demand while penalizing total capital expenditure (hardware, site preparation, and electrical substation proximity/upgrade costs) and excessive overlap with existing stations.
+
+---
+
+## 5. Data Sources
+
+The environment synthesizes four open geospatial and infrastructure datasets over the study area:
+
+1. **WorldPop (100m Population Raster):** Provides baseline residential population distribution to estimate neighborhood charging demand.
+2. **Overture Maps:** Supplies commercial Points of Interest (malls, offices, universities, fuel stations) and road networks for trip-attraction demand, alongside building and land-use footprints to identify buildable sites and site preparation complexity.
+3. **OpenChargeMap API:** Identifies existing public charging stations within the target corridor so the model optimizes expansion around real market supply.
+4. **OpenStreetMap Power Infrastructure:** Maps electrical substations and transformers to estimate grid connection distances and high-power upgrade costs.
+
+---
+
+## 6. Targeted Models & Evaluation Strategy
+
+All models are selected to align directly with DSAI 402 course foundations and interpretable spatial deep learning architectures (trained on GPU, evaluated deterministically on CPU):
+
+* **Non-RL Benchmarks:**
+  * **Random Valid Policy:** Establishes a lower-bound baseline over feasible placements.
+  * **Myopic Greedy Heuristic:** Selects the highest immediate demand-to-cost option at each step, illustrating the pitfalls of short-sighted planning.
+* **Deep Reinforcement Learning Lineup:**
+  * **Vanilla DQN & Double DQN (MLP):** Core value-based baselines demonstrating sequential learning and reduction of Q-value overestimation.
+  * **Spatial CNN-Double DQN:** Leverages 2D convolutional layers over the city grid to capture local neighborhood catchment and station spacing patterns.
+  * **CNN + Spatial Attention Double DQN (and optional Maskable PPO):** Adds spatial attention to capture long-range corridor dependencies across the entire $10\text{ km}$ region.
+* **Evaluation Criteria:** Models are compared on total demand coverage, budget efficiency, AC-vs-DC tier balance, and an honest analysis of success cases versus edge-case failure modes.
+
+---
+
+## 7. Innovator Track Business Case & Deliverables
+
+* **Target Customers:** Egyptian Charge Point Operators (such as **Infinity EV**, **Sha7en**, **ELSEWEDY Plug**, **IKARUS Grid**, and **Electra**) and large-scale real estate developers planning phased EV infrastructure.
+* **Value Proposition:** Replaces guesswork and myopic site selection with a fast, data-driven rollout planner that maximizes network coverage per EGP/USD invested while avoiding grid-connection cost surprises and station cannibalization.
+* **Scaling Pathway:** Future commercial deployment scales from static geospatial proxies to live charger utilization logs, telecom mobility flows, and utility feeder capacity data—directly bridging into our upcoming wireless infrastructure graduation project.
+* **Key Course Deliverables:**
+  * **Working Prototype & Reproducible Docker Image (Dec 14):** CPU-compatible container executing deterministic model evaluation and generating an interactive map visualization of optimal station placements.
+  * **Final Package & Live Demo (Dec 20 & Weeks 14–15):** Comprehensive report, business feasibility memo, 15-minute pitch presentation, and domain validation from Dr. Ahmed Sayed Abdelsamea.

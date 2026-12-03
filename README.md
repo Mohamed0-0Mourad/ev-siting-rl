@@ -24,3 +24,50 @@ This repository provides a **Gymnasium-compatible spatial environment**, a **mul
 - **Reproducible CPU Docker Evaluation:** Pre-trained weights and deterministic evaluation scripts run on CPU in under 5 minutes and export an interactive HTML deployment map.
 
 ---
+
+## Quickstart
+
+### Prerequisites
+- Python **3.12** and [`uv`](https://docs.astral.sh/uv/)
+
+### Setup & Verification
+```bash
+git clone https://github.com/Mohamed0-0Mourad/ev-siting-rl.git
+cd ev-siting-rl
+uv sync --locked
+uv run pytest -v
+```
+
+---
+
+## Repository Layout
+
+```text
+ev-siting-rl/
+├── AGENTS.md               # Project architectural & reproducibility invariants
+├── pyproject.toml          # Python 3.12 dependencies (managed by uv)
+├── uv.lock                 # Deterministic dependency lockfile
+├── configs/
+│   └── env_config.yaml     # Study-area bbox, 25x25 grid, charger tiers, CAPEX, reward weights, seed
+├── core/
+│   ├── config.py           # Typed Pydantic configuration loader
+│   └── geo.py              # BoundingBox & GridSpec in UTM Zone 36N (EPSG:32636)
+├── utils/
+│   ├── crs.py              # WGS84 <-> UTM 36N coordinate transforms
+│   ├── io.py               # Deterministic .npy + manifest.json TensorStore
+│   └── seed.py             # Global RNG seeding (random, numpy, torch)
+├── sources/
+│   └── base.py             # DataSource abstract contract outputting (25, 25) arrays
+├── env/
+│   └── ev_env.py           # EVSitingEnv Gymnasium skeleton with action_masks()
+├── models/
+│   └── base.py             # BaseSitingAgent abstract interface
+├── data/
+│   └── processed/          # Committed processed (25, 25) grid tensors & manifest
+├── weights/                # Saved model checkpoints for offline CPU evaluation
+├── outputs/                # Generated HTML maps & plots (transient outputs ignored)
+└── tests/
+    └── test_core_setup.py  # Core config, grid, TensorStore, seeding, and env tests
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for our branching and Pull Request workflow.

@@ -1,0 +1,34 @@
+[project]
+name = "ev-siting-rl"
+version = "0.1.0"
+description = "Sequential Dual-Tier EV Charging Station Siting & Sizing via Deep Reinforcement Learning"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "pyyaml>=6.0",
+    "pydantic>=2.7",
+    "pyproj>=3.6",
+    "geopandas>=1.0",
+    "shapely>=2.0",
+    "gymnasium>=1.0",
+    "torch>=2.2",
+    "folium>=0.17",
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.uv]
+package = true
+
+[tool.setuptools]
+packages = [
+    "core",
+    "utils",
+    "sources",
+    "env",
+    "models",
+]
