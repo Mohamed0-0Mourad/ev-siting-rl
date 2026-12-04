@@ -1,0 +1,87 @@
+"""Command-line entry point (``ev-fetch``) for the data ingestion pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from core.config import load_config
+from core.geo import BoundingBox
+from sources import registry
+from sources.base import DataSource, SourceRun
+
+ALL_SOURCES_ORDER: list[str] = ["worldpop", "overture", "openchargemap"]
+
+# Maps source slug -> DataSource subclass (populated as concrete sources are added in Issue #2).
+SOURCE_CLASSES: dict[str, type[DataSource]] = {}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the ``ev-fetch`` CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="ev-fetch",
+        description="Fetch and normalize geospatial data layers into data/raw/<slug>/.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/env_config.yaml"),
+        help="Path to environment YAML configuration (default: configs/env_config.yaml).",
+    )
+    parser.add_argument(
+        "--source",
+        type=str,
+        default="all",
+        help=f"Source name to fetch or 'all' (order: {', '.join(ALL_SOURCES_ORDER)}).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-download raw artifacts even if cached.",
+    )
+    return parser
+
+
+def _resolve_source(name: str) -> DataSource:
+    if name not in SOURCE_CLASSES:
+        available = ", ".join(sorted(SOURCE_CLASSES)) or "none registered"
+        raise ValueError(
+            f"Source {name!r} is not registered/implemented yet (available: {available})."
+        )
+    return registry.get(SOURCE_CLASSES[name])
+
+
+def run_fetch(
+    config_path: Path | str = Path("configs/env_config.yaml"),
+    source: str = "all",
+    force: bool = False,
+) -> list[SourceRun]:
+    """Execute ``ingest()`` for one or all configured sources."""
+    config = load_config(config_path)
+    bbox = BoundingBox.from_config(config)
+    names = list(ALL_SOURCES_ORDER) if source == "all" else [source]
+
+    runs: list[SourceRun] = []
+    for name in names:
+        src = _resolve_source(name)
+        runs.append(src.ingest(bbox, force=force))
+    return runs
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for ``ev-fetch``."""
+    args = build_parser().parse_args(argv)
+    try:
+        runs = run_fetch(config_path=args.config, source=args.source, force=args.force)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    for run in runs:
+        print(f"[ev-fetch] {run.source_name}: {run.raw_path} (sha256={run.raw_sha256[:12]}...)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

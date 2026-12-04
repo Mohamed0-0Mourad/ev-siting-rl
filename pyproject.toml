@@ -14,8 +14,13 @@ dependencies = [
     "gymnasium>=1.0",
     "torch>=2.2",
     "folium>=0.17",
+    "rasterio>=1.4",
+    "affine>=2.4",
     "pytest>=8.0",
 ]
+
+[project.scripts]
+ev-fetch = "core.cli:main"
 
 [build-system]
 requires = ["setuptools>=70"]

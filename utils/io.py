@@ -6,10 +6,17 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+import geopandas as gpd
 import numpy as np
+import rasterio
 
+from core.entities import RasterLayer, VectorLayer
 from utils.crs import UTM36N_EPSG
+
+if TYPE_CHECKING:
+    from sources.base import SourceRun
 
 MANIFEST_FILENAME = "manifest.json"
 
@@ -114,3 +121,97 @@ class TensorStore:
     def list_layers(self) -> dict[str, LayerManifestEntry]:
         """Return all layer entries currently recorded in ``manifest.json``."""
         return self._read_manifest()
+
+
+class RawGeoStore:
+    """Repository for normalized GeoPackage, GeoTIFF, and manifest under ``data/raw/<slug>/``."""
+
+    def __init__(self, raw_root: Path | str, slug: str) -> None:
+        self.root_dir = Path(raw_root) / slug
+        self.gpkg_path = self.root_dir / "environment.gpkg"
+        self.manifest_path = self.root_dir / MANIFEST_FILENAME
+
+    def write_vector_layer(self, layer: VectorLayer) -> Path:
+        """Write a ``VectorLayer`` (EPSG:32636) into ``environment.gpkg``."""
+        if layer.crs_epsg != UTM36N_EPSG:
+            raise ValueError(f"Expected EPSG:{UTM36N_EPSG}, got {layer.crs_epsg}")
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        gdf = layer.gdf
+        if gdf.crs is None:
+            gdf = gdf.set_crs(epsg=UTM36N_EPSG)
+        elif gdf.crs.to_epsg() != UTM36N_EPSG:
+            raise ValueError(f"GeoDataFrame CRS must be EPSG:{UTM36N_EPSG}")
+        gdf.to_file(self.gpkg_path, layer=layer.layer_name, driver="GPKG")
+        return self.gpkg_path
+
+    def read_vector_layer(self, layer_name: str) -> VectorLayer:
+        """Read a ``VectorLayer`` from ``environment.gpkg`` and verify EPSG:32636."""
+        gdf = gpd.read_file(self.gpkg_path, layer=layer_name)
+        return VectorLayer(gdf=gdf, layer_name=layer_name, crs_epsg=UTM36N_EPSG)
+
+    def write_raster_layer(self, source_name: str, layer: RasterLayer) -> Path:
+        """Write a ``RasterLayer`` (EPSG:32636) to ``<source_name>/<band_name>.tif``."""
+        if layer.crs_epsg != UTM36N_EPSG:
+            raise ValueError(f"Expected EPSG:{UTM36N_EPSG}, got {layer.crs_epsg}")
+        out_path = self.root_dir / source_name / f"{layer.band_name}.tif"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        height, width = layer.data.shape
+        with rasterio.open(
+            out_path,
+            "w",
+            driver="GTiff",
+            height=height,
+            width=width,
+            count=1,
+            dtype=layer.data.dtype,
+            crs=f"EPSG:{UTM36N_EPSG}",
+            transform=layer.transform,
+            nodata=layer.nodata,
+        ) as dst:
+            dst.write(layer.data, 1)
+        return out_path
+
+    def read_raster_layer(self, source_name: str, band_name: str) -> RasterLayer:
+        """Read a ``RasterLayer`` from ``<source_name>/<band_name>.tif``."""
+        in_path = self.root_dir / source_name / f"{band_name}.tif"
+        with rasterio.open(in_path) as src:
+            epsg = src.crs.to_epsg() if src.crs is not None else None
+            if epsg != UTM36N_EPSG:
+                raise ValueError(f"Expected EPSG:{UTM36N_EPSG}, got {epsg}")
+            data = src.read(1)
+            return RasterLayer(
+                data=data,
+                transform=src.transform,
+                band_name=band_name,
+                crs_epsg=UTM36N_EPSG,
+                nodata=src.nodata,
+            )
+
+    def read_manifest(self) -> dict[str, dict[str, Any]]:
+        """Read ``data/raw/<slug>/manifest.json`` keyed by ``source_name``."""
+        if not self.manifest_path.exists():
+            return {}
+        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
+
+    def update_manifest(self, run: SourceRun) -> Path:
+        """Atomically update ``manifest.json`` for ``run.source_name``."""
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        manifest = self.read_manifest()
+        manifest[run.source_name] = {
+            "source_name": run.source_name,
+            "raw_path": str(run.raw_path),
+            "raw_sha256": run.raw_sha256,
+            "bbox": list(run.bbox),
+            "crs_epsg": run.crs_epsg,
+            "row_counts": run.row_counts,
+            "artifacts": run.artifacts,
+            "completed_at": run.completed_at.isoformat(),
+            "version_tag": run.version_tag,
+        }
+        tmp_path = self.manifest_path.with_suffix(".json.tmp")
+        tmp_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        tmp_path.replace(self.manifest_path)
+        return self.manifest_path

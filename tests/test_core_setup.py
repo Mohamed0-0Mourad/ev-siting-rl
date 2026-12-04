@@ -89,8 +89,8 @@ def test_deterministic_seeding() -> None:
 
 
 def test_abstract_interfaces_and_env_skeleton() -> None:
-    assert hasattr(DataSource, "fetch_raw")
-    assert hasattr(DataSource, "build_grid_layer")
+    for method in ("ingest", "acquire", "validate_raw", "normalize", "persist_raw", "write_manifest"):
+        assert hasattr(DataSource, method)
     assert hasattr(BaseSitingAgent, "select_action")
 
     cfg = load_config(CONFIG_PATH)
