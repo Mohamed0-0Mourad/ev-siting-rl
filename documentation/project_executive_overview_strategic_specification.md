@@ -50,9 +50,20 @@ We formulate EV charging expansion as a **Constructive, Budget-Constrained Dual-
 The environment synthesizes four open geospatial and infrastructure datasets over the study area:
 
 1. **WorldPop (100m Population Raster):** Provides baseline residential population distribution to estimate neighborhood charging demand.
-2. **Overture Maps:** Supplies commercial Points of Interest (malls, offices, universities, fuel stations) and road networks for trip-attraction demand, alongside building and land-use footprints to identify buildable sites and site preparation complexity.
-3. **OpenChargeMap API:** Identifies existing public charging stations within the target corridor so the model optimizes expansion around real market supply.
-4. **OpenStreetMap Power Infrastructure:** Maps electrical substations and transformers to estimate grid connection distances and high-power upgrade costs.
+2. **Overture Maps:** Supplies categorized places and road networks for trip-attraction demand, 2D building footprints and land-use exclusions for site suitability, water polygons, and power infrastructure for grid-distance calculations.
+3. **Google Open Buildings V3:** Adds high-confidence 2D building footprints; these are spatially conflated with Overture footprints, retaining Google geometry for matched buildings and filling substantial Overture-only gaps.
+4. **OpenChargeMap API:** Identifies existing public charging stations within the target corridor so the model optimizes expansion around real market supply. Fetching station data requires an OpenChargeMap API key.
+
+### Data acquisition
+
+Install dependencies with `uv sync --locked`, then fetch the sources in dependency
+order with `uv run ev-fetch --source all`. WorldPop, Overture Maps, and Google Open
+Buildings use public datasets and do not require API keys. Set
+`OPENCHARGEMAP_API_KEY` in the shell or a local, untracked `.env` file to retrieve
+OpenChargeMap stations; if no key is set, the source warns and caches an empty
+response. Use `--force` to refresh the selected source's cache. See the
+[data acquisition guide](data_acquisition.md) for individual-source commands,
+caching, and output locations.
 
 ---
 
