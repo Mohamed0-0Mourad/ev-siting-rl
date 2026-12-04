@@ -17,7 +17,7 @@ This repository provides a **Gymnasium-compatible spatial environment**, a **mul
 ## Key Features
 
 - **Dual-Tier Siting & Sizing MDP:** Discrete action space ($2N = 1,250$ actions) selecting both candidate grid cell and charger tier (**Tier 1: Level 2 AC** vs. **Tier 2: DC Fast Charger**) with strict invalid-action masking.
-- **Geospatial Data Pipeline:** Fuses **WorldPop (100m)** residential density, **Overture Maps** commercial/corridor POIs and land-use masks, **OpenChargeMap** existing stations, and **OpenStreetMap** power substations to estimate both demand and grid-connection CAPEX.
+- **Geospatial Data Pipeline:** Fuses **WorldPop (100m)** residential density, **Overture Maps** places, roads, buildings, water and power infrastructure, **Google Open Buildings** 2D footprints, and **OpenChargeMap** existing charging stations.
 - **Model Lineup & Non-RL Baselines:**
   - *Baselines:* Random Valid Policy & Myopic Greedy Heuristic (marginal demand-to-CAPEX ratio).
   - *RL Agents:* Vanilla DQN, Double DQN (DDQN), CNN-DDQN, and CNN + Spatial Self-Attention DDQN.
@@ -38,6 +38,54 @@ uv sync --locked
 uv run pytest -v
 ```
 
+### Fetching the geospatial data
+
+The CLI stores raw downloads and normalized layers under `data/raw/<slug>/`; with the
+default configuration, `<slug>` is `west-cairo-10km`. The ordered pipeline downloads
+public datasets first, builds the augmented 2D building footprints, and fetches charger
+locations last:
+
+```bash
+uv run ev-fetch --source all
+```
+
+To fetch or refresh one source, pass its name. For example, `--force` bypasses that
+source's raw cache and re-downloads/re-extracts its input:
+
+```bash
+uv run ev-fetch --source overture
+uv run ev-fetch --source google_open_buildings --force
+```
+
+The sources run in this order for `--source all`: `worldpop`, `overture`,
+`google_open_buildings`, `augmented_buildings`, `openchargemap`. The first four use
+public data and do not require API keys. `augmented_buildings` reads the Google and
+Overture layers already written to the shared GeoPackage, so running it individually
+requires those two sources to have completed first.
+
+OpenChargeMap requires an API key to retrieve station data. Request a key from
+[OpenChargeMap](https://openchargemap.org/site/develop/api) and set it in your shell:
+
+```bash
+export OPENCHARGEMAP_API_KEY="your-key"
+uv run ev-fetch --source openchargemap
+```
+
+Alternatively, put `OPENCHARGEMAP_API_KEY=your-key` in a local `.env` file at the
+repository root. Do not commit the key. If the key is missing, the source warns and
+caches an empty station list; after adding a key, rerun with `--force` to replace that
+cached empty response:
+
+```bash
+uv run ev-fetch --source openchargemap --force
+```
+
+Each successful source updates `data/raw/<slug>/manifest.json`; normalized vector
+layers are stored in `environment.gpkg` in **EPSG:32636**. Downloaded source caches
+live under `data/raw/<source>/<slug>/`. Fetching data does not generate processed
+grid tensors. See the [data acquisition guide](documentation/data_acquisition.md)
+for source details and troubleshooting.
+
 ---
 
 ## Repository Layout
@@ -49,21 +97,30 @@ ev-siting-rl/
 ├── uv.lock                 # Deterministic dependency lockfile
 ├── configs/
 │   └── env_config.yaml     # Study-area bbox, 25x25 grid, charger tiers, CAPEX, reward weights, seed
+├── data/
+│   ├── raw/                # Download caches, environment.gpkg layers, source manifest
+│   └── processed/          # Reserved for processed (25, 25) grid tensors & manifest
+├── documentation/
+│   ├── data_acquisition.md # Fetch order, requirements, API key, cache behavior
+│   └── project_executive_overview_strategic_specification.md
 ├── core/
 │   ├── config.py           # Typed Pydantic configuration loader
 │   └── geo.py              # BoundingBox & GridSpec in UTM Zone 36N (EPSG:32636)
 ├── utils/
 │   ├── crs.py              # WGS84 <-> UTM 36N coordinate transforms
-│   ├── io.py               # Deterministic .npy + manifest.json TensorStore
+│   ├── io.py               # Raw GeoPackage/manifest and deterministic TensorStore I/O
 │   └── seed.py             # Global RNG seeding (random, numpy, torch)
 ├── sources/
-│   └── base.py             # DataSource abstract contract outputting (25, 25) arrays
+│   ├── base.py             # Common source ingestion contract
+│   ├── overture.py         # Overture Maps vector layers
+│   ├── google_open_buildings.py
+│   ├── augmented_buildings.py
+│   ├── worldpop.py
+│   └── openchargemap.py
 ├── env/
 │   └── ev_env.py           # EVSitingEnv Gymnasium skeleton with action_masks()
 ├── models/
 │   └── base.py             # BaseSitingAgent abstract interface
-├── data/
-│   └── processed/          # Committed processed (25, 25) grid tensors & manifest
 ├── weights/                # Saved model checkpoints for offline CPU evaluation
 ├── outputs/                # Generated HTML maps & plots (transient outputs ignored)
 └── tests/

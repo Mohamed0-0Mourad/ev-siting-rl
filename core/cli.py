@@ -10,12 +10,20 @@ from pathlib import Path
 from core.config import load_config
 from core.geo import BoundingBox
 from sources import registry
+from sources.augmented_buildings import AugmentedBuildingsSource
 from sources.base import DataSource, SourceRun
+from sources.google_open_buildings import GoogleOBSource
+from sources.openchargemap import OpenChargeMapSource
+from sources.overture import OvertureSource
 
-ALL_SOURCES_ORDER: list[str] = ["worldpop", "overture", "openchargemap"]
-
-# Maps source slug -> DataSource subclass (populated as concrete sources are added in Issue #2).
-SOURCE_CLASSES: dict[str, type[DataSource]] = {}
+ALL_SOURCES_ORDER: list[str] = [
+    "worldpop",
+    "overture",
+    "google_open_buildings",
+    "augmented_buildings",
+    "openchargemap",
+]
+SOURCE_CLASSES = registry.SOURCE_CLASSES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,6 +74,12 @@ def run_fetch(
     runs: list[SourceRun] = []
     for name in names:
         src = _resolve_source(name)
+        src.fetch_policy = config.fetch_policy
+        if isinstance(src, OpenChargeMapSource):
+            src.max_results = config.openchargemap.max_results
+            src.raw_root = config.paths.raw_dir
+        elif isinstance(src, (OvertureSource, GoogleOBSource, AugmentedBuildingsSource)):
+            src.raw_root = config.paths.raw_dir
         runs.append(src.ingest(bbox, force=force))
     return runs
 
