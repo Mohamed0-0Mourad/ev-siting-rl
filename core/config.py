@@ -91,6 +91,14 @@ class PathsConfig(BaseModel):
     artifacts_dir: Path = Path("artifacts")
 
 
+class FetchPolicy(BaseModel):
+    """Shared network-fetch safeguards."""
+
+    retries: int = Field(default=3, ge=0)
+    backoff_seconds: float = Field(default=1.0, gt=0.0)
+    rate_limit_per_second: float = Field(default=1.0, gt=0.0)
+
+
 class EnvConfig(BaseModel):
     """Validated top-level environment configuration loaded from YAML."""
 
@@ -103,6 +111,7 @@ class EnvConfig(BaseModel):
     capex: CapexConfig
     reward_weights: RewardWeightsConfig
     paths: PathsConfig = PathsConfig()
+    fetch_policy: FetchPolicy = FetchPolicy()
 
 
 def load_config(path: Path | str) -> EnvConfig:
