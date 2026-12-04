@@ -4,9 +4,22 @@ from __future__ import annotations
 
 from typing import TypeVar
 
+from sources.augmented_buildings import AugmentedBuildingsSource
 from sources.base import DataSource
+from sources.google_open_buildings import GoogleOBSource
+from sources.openchargemap import OpenChargeMapSource
+from sources.overture import OvertureSource
+from sources.worldpop import WorldPopSource
 
 T = TypeVar("T", bound=DataSource)
+
+SOURCE_CLASSES: dict[str, type[DataSource]] = {
+    "worldpop": WorldPopSource,
+    "overture": OvertureSource,
+    "google_open_buildings": GoogleOBSource,
+    "augmented_buildings": AugmentedBuildingsSource,
+    "openchargemap": OpenChargeMapSource,
+}
 
 _store: dict[type[DataSource], DataSource] = {}
 
