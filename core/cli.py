@@ -11,11 +11,15 @@ from core.config import load_config
 from core.geo import BoundingBox
 from sources import registry
 from sources.base import DataSource, SourceRun
+from sources.openchargemap import OpenChargeMapSource
 from sources.worldpop import WorldPopSource
 
 ALL_SOURCES_ORDER: list[str] = ["worldpop", "overture", "openchargemap"]
 
-SOURCE_CLASSES: dict[str, type[DataSource]] = {"worldpop": WorldPopSource}
+SOURCE_CLASSES: dict[str, type[DataSource]] = {
+    "worldpop": WorldPopSource,
+    "openchargemap": OpenChargeMapSource,
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -67,6 +71,9 @@ def run_fetch(
     for name in names:
         src = _resolve_source(name)
         src.fetch_policy = config.fetch_policy
+        if isinstance(src, OpenChargeMapSource):
+            src.max_results = config.openchargemap.max_results
+            src.raw_root = config.paths.raw_dir
         runs.append(src.ingest(bbox, force=force))
     return runs
 

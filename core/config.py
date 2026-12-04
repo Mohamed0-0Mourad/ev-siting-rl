@@ -99,6 +99,12 @@ class FetchPolicy(BaseModel):
     rate_limit_per_second: float = Field(default=1.0, gt=0.0)
 
 
+class OpenChargeMapConfig(BaseModel):
+    """OpenChargeMap API query options."""
+
+    max_results: int = Field(default=500, gt=0, le=500)
+
+
 class EnvConfig(BaseModel):
     """Validated top-level environment configuration loaded from YAML."""
 
@@ -112,6 +118,7 @@ class EnvConfig(BaseModel):
     reward_weights: RewardWeightsConfig
     paths: PathsConfig = PathsConfig()
     fetch_policy: FetchPolicy = FetchPolicy()
+    openchargemap: OpenChargeMapConfig = OpenChargeMapConfig()
 
 
 def load_config(path: Path | str) -> EnvConfig:
