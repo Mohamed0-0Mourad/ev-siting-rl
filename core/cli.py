@@ -11,11 +11,11 @@ from core.config import load_config
 from core.geo import BoundingBox
 from sources import registry
 from sources.base import DataSource, SourceRun
+from sources.worldpop import WorldPopSource
 
 ALL_SOURCES_ORDER: list[str] = ["worldpop", "overture", "openchargemap"]
 
-# Maps source slug -> DataSource subclass (populated as concrete sources are added in Issue #2).
-SOURCE_CLASSES: dict[str, type[DataSource]] = {}
+SOURCE_CLASSES: dict[str, type[DataSource]] = {"worldpop": WorldPopSource}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,6 +66,7 @@ def run_fetch(
     runs: list[SourceRun] = []
     for name in names:
         src = _resolve_source(name)
+        src.fetch_policy = config.fetch_policy
         runs.append(src.ingest(bbox, force=force))
     return runs
 
