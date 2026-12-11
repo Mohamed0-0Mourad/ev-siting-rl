@@ -19,7 +19,7 @@ This repository provides a **Gymnasium-compatible spatial environment**, a **mul
 - **Dual-Tier Siting & Sizing MDP:** Discrete action space ($2N = 1,250$ actions) selecting both candidate grid cell and charger tier (**Tier 1: Level 2 AC** vs. **Tier 2: DC Fast Charger**) with strict invalid-action masking.
 - **Geospatial Data Pipeline:** Fuses **WorldPop (100m)** residential density, **Overture Maps** places, roads, buildings, water and power infrastructure, **Google Open Buildings** 2D footprints, and **OpenChargeMap** existing charging stations.
 - **Model Lineup & Non-RL Baselines:**
-  - *Baselines:* Random Valid Policy & Myopic Greedy Heuristic (marginal demand-to-CAPEX ratio).
+  - *Baselines:* Random Valid, Reward Greedy, and Efficiency Greedy policies.
   - *RL Agents:* Vanilla DQN, Double DQN (DDQN), CNN-DDQN, and CNN + Spatial Self-Attention DDQN.
 - **Reproducible CPU Docker Evaluation:** Pre-trained weights and deterministic evaluation scripts run on CPU in under 5 minutes and export an interactive HTML deployment map.
 
@@ -86,6 +86,21 @@ live under `data/raw/<source>/<slug>/`. Fetching data does not generate processe
 grid tensors. See the [data acquisition guide](documentation/data_acquisition.md)
 for source details and troubleshooting.
 
+### Processing tensors and previewing baseline rollouts
+
+After fetching the raw inputs, fuse them into the 14 deterministic grid tensors and
+run one or all non-RL baseline policies:
+
+```bash
+uv run ev-process
+uv run ev-preview --policy all --seed 42
+```
+
+`ev-preview` also accepts `--policy random`, `--policy reward_greedy`, or
+`--policy efficiency_greedy`. Each rollout writes `preview.gpkg`, `preview.html`,
+and `preview.png` to `outputs/<slug>/<policy_name>/`; the GeoPackage is in
+**EPSG:32636**, and the HTML map is interactive in **WGS84**.
+
 ---
 
 ## Repository Layout
@@ -118,7 +133,9 @@ ev-siting-rl/
 │   ├── worldpop.py
 │   └── openchargemap.py
 ├── env/
-│   └── ev_env.py           # EVSitingEnv Gymnasium skeleton with action_masks()
+│   ├── ev_env.py           # NumPy EVSitingEnv with action_masks()
+│   ├── baselines.py        # Baseline policies and rollout recording
+│   └── preview.py          # GeoPackage, Folium, and Matplotlib previews
 ├── models/
 │   └── base.py             # BaseSitingAgent abstract interface
 ├── weights/                # Saved model checkpoints for offline CPU evaluation
