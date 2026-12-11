@@ -10,6 +10,9 @@ grid:
   rows: 25
   cols: 25
 
+max_chargers_per_cell: 4
+max_steps: 50
+
 tiers:
   tier_1_ac:
     name: "Level 2 AC Hub"

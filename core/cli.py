@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from core.config import load_config
-from core.geo import BoundingBox
+from core.geo import BoundingBox, GridSpec
 from sources import registry
 from sources.augmented_buildings import AugmentedBuildingsSource
 from sources.base import DataSource, SourceRun
@@ -133,6 +133,86 @@ def process_main(argv: Sequence[str] | None = None) -> int:
     shape = result.array_stats["pop_norm"]["shape"]
     total_cells = int(shape[0]) * int(shape[1])
     print(f"Buildable cells: {result.buildable_cell_count}/{total_cells}")
+    return 0
+
+
+def preview_main(argv: Sequence[str] | None = None) -> int:
+    """Run baseline policy rollouts and export comparable inspection previews."""
+    from env.baselines import (
+        EfficiencyGreedyPolicy,
+        RandomValidPolicy,
+        RewardGreedyPolicy,
+        run_episode,
+    )
+    from env.ev_env import EVSitingEnv
+    from env.preview import export_rollout_preview
+    from utils.seed import set_global_seed
+
+    parser = argparse.ArgumentParser(
+        prog="ev-preview",
+        description="Run baseline EV siting policies and export rollout previews.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/env_config.yaml"),
+        help="Path to environment YAML configuration.",
+    )
+    parser.add_argument(
+        "--policy",
+        choices=("random", "reward_greedy", "efficiency_greedy", "all"),
+        default="all",
+        help="Baseline policy to run (default: all).",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Episode seed (defaults to the configured seed).",
+    )
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+        seed = config.seed if args.seed is None else args.seed
+        set_global_seed(seed)
+        policies = {
+            "random": RandomValidPolicy(seed=seed),
+            "reward_greedy": RewardGreedyPolicy(),
+            "efficiency_greedy": EfficiencyGreedyPolicy(),
+        }
+        selected = list(policies) if args.policy == "all" else [args.policy]
+        grid = GridSpec.from_config(config)
+        raw_gpkg_path = (
+            Path(config.paths.raw_dir)
+            / config.study_area.slug
+            / "environment.gpkg"
+        )
+        results = []
+        for policy_name in selected:
+            env = EVSitingEnv(config)
+            result = run_episode(env, policies[policy_name], seed=seed)
+            output_dir = Path("outputs") / config.study_area.slug / policy_name
+            export_rollout_preview(result, grid, raw_gpkg_path, output_dir)
+            results.append(result)
+    except (OSError, ValueError, RuntimeError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    print(
+        f"{'Policy':<22} {'Stations (T1/T2)':>18} {'Total CAPEX':>14} "
+        f"{'Captured Demand':>17} {'Coverage %':>12} {'Total Reward':>14}"
+    )
+    print("-" * 103)
+    for result in results:
+        stations = f"{result.stations_tier1}/{result.stations_tier2}"
+        print(
+            f"{result.policy_name:<22} {stations:>18} {result.total_capex:>14.2f} "
+            f"{result.total_captured_demand:>17.4f} {result.coverage_percent:>12.2f} "
+            f"{result.total_reward:>14.4f}"
+        )
+        print(
+            f"  Previews: outputs/{config.study_area.slug}/{result.policy_name}/"
+        )
     return 0
 
 
