@@ -18,7 +18,11 @@ from env.baselines import (
     run_episode,
 )
 from env.ev_env import ARRAY_NAMES, EVSitingEnv
-from env.preview import export_rollout_preview
+from env.preview import (
+    SUMMARY_COLUMNS,
+    export_rollout_preview,
+    write_results_summary_csv,
+)
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env_config.yaml"
 
@@ -135,30 +139,71 @@ def test_greedy_policies_outperform_random_on_hotspot(policy: object) -> None:
 
 
 def test_export_rollout_preview_writes_three_formats(tmp_path: Path) -> None:
-    env = _env(hotspot=True, max_steps=3)
+    layers = _synthetic_layers(hotspot=True)
+    layers["existing_tier1_count"][0, 0] = 2.0
+    layers["existing_tier2_count"][1, 1] = 1.0
+    config = load_config(CONFIG_PATH).model_copy(update={"max_steps": 3})
+    env = EVSitingEnv(config, layers=layers)
     result = run_episode(env, RewardGreedyPolicy(), seed=2)
     paths = export_rollout_preview(result, env.grid, None, tmp_path)
     assert set(paths) == {"gpkg", "html", "png"}
     assert all(path.is_file() and path.stat().st_size > 0 for path in paths.values())
+    summary_path = write_results_summary_csv(
+        [result], tmp_path / "results_summary.csv"
+    )
+    assert summary_path.is_file()
+    assert not (tmp_path / "results_summary.json").exists()
+    with summary_path.open(encoding="utf-8", newline="") as stream:
+        import csv
+
+        reader = csv.DictReader(stream)
+        assert tuple(reader.fieldnames or ()) == SUMMARY_COLUMNS
+        summary_row = next(reader)
+    assert summary_row["policy"] == "reward_greedy"
+    assert summary_row["seed"] == "2"
     gpkg_layers = set(gpd.list_layers(paths["gpkg"])["name"])
-    assert gpkg_layers == {"placed_stations", "grid_cells"}
+    assert gpkg_layers == {"placed_stations", "existing_stations", "grid_cells"}
     stations = gpd.read_file(paths["gpkg"], layer="placed_stations")
+    existing = gpd.read_file(paths["gpkg"], layer="existing_stations")
     cells = gpd.read_file(paths["gpkg"], layer="grid_cells")
     assert stations.crs.to_epsg() == 32636
+    assert existing.crs.to_epsg() == 32636
     assert cells.crs.to_epsg() == 32636
     assert {"step", "tier", "tier_label", "marginal_demand"} <= set(stations.columns)
+    assert {
+        "row",
+        "col",
+        "existing_t1",
+        "existing_t2",
+        "total_existing",
+    } <= set(existing.columns)
+    assert len(existing) == 2
+    assert existing.loc[existing["row"] == 0, "existing_t1"].iloc[0] == 2.0
     assert {"initial_demand", "residual_demand", "placed_t1", "placed_t2"} <= set(
         cells.columns
     )
     html = paths["html"].read_text(encoding="utf-8")
     assert "Initial Demand" in html
     assert "Residual Demand" in html
+    assert "ev-dashboard" in html
+    assert "Stations (Total / T1 / T2)" in html
+    assert "Served Demand &amp; Coverage" in html
+    assert "Budget Spent / Remaining" in html
+    assert "Step-by-step placements" in html
+    assert "Catchment Radii" in html
+    assert "Overlap penalty" in html
 
 
-def test_html_preview_includes_raw_existing_chargers_and_substations(
+def test_html_preview_includes_existing_stations_and_substations(
     tmp_path: Path,
 ) -> None:
-    env = _env(hotspot=True, max_steps=1)
+    layers = _synthetic_layers(hotspot=True)
+    layers["existing_tier1_count"][0, 0] = 2.0
+    layers["existing_tier2_count"][0, 1] = 1.0
+    env = EVSitingEnv(
+        load_config(CONFIG_PATH).model_copy(update={"max_steps": 1}),
+        layers=layers,
+    )
     result = run_episode(env, RewardGreedyPolicy(), seed=2)
     raw_gpkg = tmp_path / "environment.gpkg"
     x, y = env.grid.cell_center_utm(0, 0)
@@ -180,5 +225,7 @@ def test_html_preview_includes_raw_existing_chargers_and_substations(
 
     paths = export_rollout_preview(result, env.grid, raw_gpkg, tmp_path / "preview")
     html = paths["html"].read_text(encoding="utf-8")
-    assert "Existing charger" in html
+    assert "Existing Stations" in html
+    assert "Existing Tier 1: 2" in html
+    assert "Existing Tier 2: 1" in html
     assert "Power substation" in html

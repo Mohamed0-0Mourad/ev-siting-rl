@@ -75,6 +75,7 @@ class RolloutResult:
     """Recorded policy trajectory and grid arrays needed for analysis/export."""
 
     policy_name: str
+    seed: int
     trajectory: tuple[dict[str, Any], ...]
     initial_demand: np.ndarray
     residual_demand: np.ndarray
@@ -94,6 +95,8 @@ class RolloutResult:
     remaining_budget: float
     stations_tier1: int
     stations_tier2: int
+    lambda_t1_m: float
+    lambda_t2_m: float
 
 
 def _policy_name(policy: BasePolicy) -> str:
@@ -135,6 +138,7 @@ def run_episode(
     total_capex = env.initial_budget - env.remaining_budget
     return RolloutResult(
         policy_name=_policy_name(policy),
+        seed=effective_seed,
         trajectory=tuple(trajectory),
         initial_demand=env.initial_demand_raw.copy(),
         residual_demand=env.current_demand.copy(),
@@ -154,4 +158,6 @@ def run_episode(
         remaining_budget=env.remaining_budget,
         stations_tier1=int(np.sum(env.placed_tier1_count)),
         stations_tier2=int(np.sum(env.placed_tier2_count)),
+        lambda_t1_m=env.config.fusion.lambda_t1_m,
+        lambda_t2_m=env.config.fusion.lambda_t2_m,
     )

@@ -145,7 +145,11 @@ def preview_main(argv: Sequence[str] | None = None) -> int:
         run_episode,
     )
     from env.ev_env import EVSitingEnv
-    from env.preview import export_rollout_preview
+    from env.preview import (
+        export_rollout_preview,
+        results_summary_row,
+        write_results_summary_csv,
+    )
     from utils.seed import set_global_seed
 
     parser = argparse.ArgumentParser(
@@ -194,25 +198,46 @@ def preview_main(argv: Sequence[str] | None = None) -> int:
             output_dir = Path("outputs") / config.study_area.slug / policy_name
             export_rollout_preview(result, grid, raw_gpkg_path, output_dir)
             results.append(result)
+        summary_path = write_results_summary_csv(
+            results, Path("outputs") / config.study_area.slug / "results_summary.csv"
+        )
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    print(
-        f"{'Policy':<22} {'Stations (T1/T2)':>18} {'Total CAPEX':>14} "
-        f"{'Captured Demand':>17} {'Coverage %':>12} {'Total Reward':>14}"
+    rows = [results_summary_row(result) for result in results]
+    columns = (
+        ("Policy", "policy", 18),
+        ("Steps", "steps", 5),
+        ("Stations T1/T2", "stations", 14),
+        ("Budget Spent", "budget_spent", 13),
+        ("Remaining", "remaining_budget", 13),
+        ("Coverage %", "demand_coverage_pct", 10),
+        ("Demand/100k", "demand_per_100k_spent", 12),
+        ("Overlap", "total_overlap_penalty", 12),
+        ("Reward", "total_reward", 10),
     )
-    print("-" * 103)
-    for result in results:
-        stations = f"{result.stations_tier1}/{result.stations_tier2}"
+    print(" | ".join(label.ljust(width) for label, _, width in columns))
+    print("-+-".join("-" * width for _, _, width in columns))
+    for row in rows:
+        values = {
+            "policy": row["policy"],
+            "steps": str(row["steps"]),
+            "stations": f"{row['tier1_count']}/{row['tier2_count']}",
+            "budget_spent": f"{row['budget_spent']:,.0f}",
+            "remaining_budget": f"{row['remaining_budget']:,.0f}",
+            "demand_coverage_pct": f"{row['demand_coverage_pct']:.2f}",
+            "demand_per_100k_spent": f"{row['demand_per_100k_spent']:.3f}",
+            "total_overlap_penalty": f"{row['total_overlap_penalty']:.4f}",
+            "total_reward": f"{row['total_reward']:.3f}",
+        }
         print(
-            f"{result.policy_name:<22} {stations:>18} {result.total_capex:>14.2f} "
-            f"{result.total_captured_demand:>17.4f} {result.coverage_percent:>12.2f} "
-            f"{result.total_reward:>14.4f}"
+            " | ".join(
+                values[key].ljust(width)
+                for _, key, width in columns
+            )
         )
-        print(
-            f"  Previews: outputs/{config.study_area.slug}/{result.policy_name}/"
-        )
+    print(f"Cross-policy CSV: {summary_path}")
     return 0
 
 
