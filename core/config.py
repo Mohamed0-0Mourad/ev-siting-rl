@@ -83,6 +83,69 @@ class RewardWeightsConfig(BaseModel):
     overlap_penalty: float = Field(ge=0.0)
 
 
+class FusionConfig(BaseModel):
+    """Weights and thresholds for normalized spatial tensor fusion."""
+
+    model_config = {"extra": "forbid"}
+
+    w_pop: float = Field(default=0.45, ge=0.0)
+    w_poi: float = Field(default=0.35, ge=0.0)
+    w_road: float = Field(default=0.20, ge=0.0)
+    demand_scale_factor: float = Field(default=100.0, ge=0.0)
+    poi_category_weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "shopping": 1.0,
+            "automotive": 1.0,
+            "health_and_medical": 1.0,
+            "education": 1.0,
+            "food_and_drink": 0.6,
+            "lodging": 0.6,
+            "arts_and_entertainment": 0.6,
+            "business_and_professional_services": 0.6,
+            "retail": 0.3,
+        }
+    )
+    poi_default_weight: float = Field(default=0.3, ge=0.0)
+    poi_default_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    road_class_weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "motorway": 1.0,
+            "trunk": 1.0,
+            "primary": 0.7,
+            "secondary": 0.7,
+            "tertiary": 0.4,
+            "unclassified": 0.25,
+            "residential": 0.15,
+            "living_street": 0.15,
+            "service": 0.15,
+            "unknown": 0.2,
+            "": 0.2,
+            "pedestrian": 0.0,
+            "footway": 0.0,
+            "steps": 0.0,
+            "path": 0.0,
+            "track": 0.0,
+            "cycleway": 0.0,
+            "bridleway": 0.0,
+            "rail": 0.0,
+        }
+    )
+    road_default_weight: float = Field(default=0.2, ge=0.0)
+    max_building_ratio: float = Field(default=0.85, ge=0.0, le=1.0)
+    max_exclusion_ratio: float = Field(default=0.50, ge=0.0, le=1.0)
+    max_substation_dist_m: float = Field(default=5000.0, gt=0.0)
+    base_cost_t1: float | None = Field(default=None, gt=0.0)
+    base_cost_t2: float | None = Field(default=None, gt=0.0)
+    alpha_site: float = Field(default=0.50, ge=0.0)
+    beta_grid_t1: float | None = Field(default=None, ge=0.0)
+    beta_grid_t2: float | None = Field(default=None, ge=0.0)
+    beta_grid_fallback_rate: float = Field(default=0.0003, ge=0.0)
+    eta_t1: float = Field(default=0.35, ge=0.0, lt=1.0)
+    eta_t2: float = Field(default=0.65, ge=0.0, lt=1.0)
+    lambda_t1_m: float = Field(default=400.0, gt=0.0)
+    lambda_t2_m: float = Field(default=1000.0, gt=0.0)
+
+
 class PathsConfig(BaseModel):
     """On-disk directories for raw, processed, and artifact outputs."""
 
@@ -116,6 +179,7 @@ class EnvConfig(BaseModel):
     tiers: TiersConfig
     capex: CapexConfig
     reward_weights: RewardWeightsConfig
+    fusion: FusionConfig = Field(default_factory=FusionConfig)
     paths: PathsConfig = PathsConfig()
     fetch_policy: FetchPolicy = FetchPolicy()
     openchargemap: OpenChargeMapConfig = OpenChargeMapConfig()
