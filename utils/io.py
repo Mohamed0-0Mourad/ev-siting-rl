@@ -62,16 +62,33 @@ class TensorStore:
                 crs_epsg=entry["crs_epsg"],
             )
             for name, entry in raw.items()
+            if name != "_metadata"
         }
 
-    def _write_manifest(self, entries: dict[str, LayerManifestEntry]) -> None:
+    def _read_metadata(self) -> dict[str, Any]:
+        if not self.manifest_path.exists():
+            return {}
+        raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        metadata = raw.get("_metadata", {})
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Invalid TensorStore metadata in {self.manifest_path}")
+        return metadata
+
+    def _write_manifest(
+        self,
+        entries: dict[str, LayerManifestEntry],
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
         self.root_dir.mkdir(parents=True, exist_ok=True)
         serializable = {
             name: {**asdict(entry), "shape": list(entry.shape)}
             for name, entry in sorted(entries.items())
         }
+        manifest_metadata = self._read_metadata() if metadata is None else metadata
+        if manifest_metadata:
+            serializable["_metadata"] = manifest_metadata
         self.manifest_path.write_text(
-            json.dumps(serializable, indent=2, sort_keys=True) + "\n",
+            json.dumps(serializable, indent=2, sort_keys=True, allow_nan=False) + "\n",
             encoding="utf-8",
         )
 
@@ -101,6 +118,14 @@ class TensorStore:
         entries[name] = entry
         self._write_manifest(entries)
         return entry
+
+    def save_metadata(self, metadata: dict[str, Any]) -> None:
+        """Persist store-level metadata without changing existing layer entries."""
+        self._write_manifest(self._read_manifest(), metadata)
+
+    def load_metadata(self) -> dict[str, Any]:
+        """Return store-level metadata, or an empty mapping when none is recorded."""
+        return self._read_metadata()
 
     def load_layer(self, name: str, verify_checksum: bool = True) -> np.ndarray:
         """Load a persisted ``.npy`` layer and optionally verify its SHA-256 checksum."""

@@ -12,6 +12,7 @@ from core.geo import BoundingBox
 from sources import registry
 from sources.augmented_buildings import AugmentedBuildingsSource
 from sources.base import DataSource, SourceRun
+from sources.fusion import run_fusion
 from sources.google_open_buildings import GoogleOBSource
 from sources.openchargemap import OpenChargeMapSource
 from sources.overture import OvertureSource
@@ -94,6 +95,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     for run in runs:
         print(f"[ev-fetch] {run.source_name}: {run.raw_path} (sha256={run.raw_sha256[:12]}...)")
+    return 0
+
+
+def process_main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for ``ev-process``."""
+    parser = argparse.ArgumentParser(
+        prog="ev-process",
+        description="Fuse normalized geospatial inputs into grid tensors.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/env_config.yaml"),
+        help="Path to environment YAML configuration (default: configs/env_config.yaml).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Rebuild tensors even when matching processed outputs are cached.",
+    )
+    args = parser.parse_args(argv)
+    try:
+        result = run_fusion(load_config(args.config), force=args.force)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"[ev-process] Output: {result.output_dir}")
+    print(f"{'Tensor':<28} {'Min':>12} {'Max':>12} {'Mean':>12}")
+    print("-" * 66)
+    for name, stats in result.array_stats.items():
+        print(
+            f"{name:<28} {float(stats['min']):>12.4f} "
+            f"{float(stats['max']):>12.4f} {float(stats['mean']):>12.4f}"
+        )
+    shape = result.array_stats["pop_norm"]["shape"]
+    total_cells = int(shape[0]) * int(shape[1])
+    print(f"Buildable cells: {result.buildable_cell_count}/{total_cells}")
     return 0
 
 

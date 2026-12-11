@@ -26,6 +26,7 @@ dependencies = [
 
 [project.scripts]
 ev-fetch = "core.cli:main"
+ev-process = "core.cli:process_main"
 
 [build-system]
 requires = ["setuptools>=70"]
