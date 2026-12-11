@@ -143,7 +143,9 @@ def test_fusion_exports_fourteen_finite_float32_layers(tmp_path: Path) -> None:
     assert metadata["source_fallbacks"]["buildings"] == "augmented_buildings"
     assert metadata["fusion_parameters"]["base_cost_t1"] == 20_000.0
     assert metadata["fusion_parameters"]["base_cost_t2"] == 80_000.0
-    assert metadata["fusion_parameters"]["beta_grid_t1"] == 120.0
+    assert metadata["fusion_parameters"]["beta_grid_t1"] == pytest.approx(6.0)
+    assert metadata["fusion_parameters"]["beta_grid_t2"] == pytest.approx(24.0)
+    assert config.capex.total_budget == 2_000_000.0
     poi = tensor_store.load_layer("poi_attractiveness")
     assert poi[2, 3] == pytest.approx(0.75)
     assert poi[2, 4] == pytest.approx(1.0)

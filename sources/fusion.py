@@ -404,16 +404,15 @@ def _effective_costs(config: EnvConfig) -> dict[str, float]:
     if base_t2 is None:
         tier = config.tiers.tier_2_dc
         base_t2 = tier.hardware_capex + tier.site_prep_capex
-    trenching_rate = config.capex.trenching_cost_per_m
     beta_t1 = (
         fusion.beta_grid_t1
         if fusion.beta_grid_t1 is not None
-        else trenching_rate or fusion.beta_grid_fallback_rate * base_t1
+        else fusion.beta_grid_fallback_rate * base_t1
     )
     beta_t2 = (
         fusion.beta_grid_t2
         if fusion.beta_grid_t2 is not None
-        else trenching_rate or fusion.beta_grid_fallback_rate * base_t2
+        else fusion.beta_grid_fallback_rate * base_t2
     )
     return {
         "base_cost_t1": float(base_t1),

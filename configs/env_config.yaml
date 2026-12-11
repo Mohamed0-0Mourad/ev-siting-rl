@@ -27,7 +27,7 @@ tiers:
     grid_upgrade_capex: 30000.0
 
 capex:
-  total_budget: 1000000.0
+  total_budget: 2000000.0
   trenching_cost_per_m: 120.0
 
 reward_weights:
@@ -80,7 +80,7 @@ fusion:
   base_cost_t1: null
   base_cost_t2: null
   alpha_site: 0.50
-  # Null means use capex.trenching_cost_per_m.
+  # Null means derive tier-specific rate as beta_grid_fallback_rate * base_cost_k.
   beta_grid_t1: null
   beta_grid_t2: null
   beta_grid_fallback_rate: 0.0003
