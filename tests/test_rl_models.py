@@ -115,7 +115,11 @@ def test_canonical_vs_warm_reset(warm_start: tuple[int, int] | None) -> None:
         assert 1 <= warm_count <= 5
 
 
-def test_train_and_evaluate_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_train_and_evaluate_smoke(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     import yaml
 
     config_path = tmp_path / "env_config.yaml"
@@ -149,6 +153,13 @@ def test_train_and_evaluate_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert result["final_path"].is_file()
     assert result["csv_path"].is_file()
     assert result["curve_path"].is_file()
+    progress = capsys.readouterr().out
+    assert "[ep 1/4]" in progress
+    assert "[ep 2/4]" in progress
+    assert "[ep 4/4]" in progress
+    with result["csv_path"].open(encoding="utf-8", newline="") as stream:
+        training_rows = list(csv.DictReader(stream))
+    assert sum(row["phase"] == "train" for row in training_rows) == 4
 
     eval_result = evaluate_main(
         config_path=config_path,

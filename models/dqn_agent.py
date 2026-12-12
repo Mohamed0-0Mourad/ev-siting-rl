@@ -179,9 +179,9 @@ class VanillaDQNAgent:
         )
         return rewards + self.gamma * (1.0 - dones) * max_next_q
 
-    def update(self, rng: np.random.Generator | None = None) -> float:
+    def update(self, rng: np.random.Generator | None = None) -> Tensor:
         if len(self.replay) < self.batch_size:
-            return 0.0
+            return torch.zeros((), dtype=torch.float32, device=self.device)
         obs, actions, rewards, next_obs, dones, next_mask = self.replay.sample(
             self.batch_size, rng=rng
         )
@@ -203,7 +203,7 @@ class VanillaDQNAgent:
         self.gradient_steps += 1
         if self.gradient_steps % 500 == 0:
             self.target_net.load_state_dict(self.online_net.state_dict())
-        return float(loss.item())
+        return loss.detach()
 
     def save(self, path: Path | str) -> None:
         output = Path(path)
