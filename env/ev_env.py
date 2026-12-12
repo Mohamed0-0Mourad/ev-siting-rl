@@ -131,6 +131,7 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
         self.remaining_budget = self.initial_budget
         self.step_count = 0
         self.total_reward = 0.0
+        self.warm_start_actions: list[int] = []
 
     def _observation(self) -> np.ndarray:
         dynamic = np.stack(
@@ -210,6 +211,8 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         self._reset_state()
+        if options is not None and "warm_start_range" in options and "warm_start_actions" in options:
+            raise ValueError("Specify only one of warm_start_range or warm_start_actions")
         if options is not None and "warm_start_range" in options:
             warm_start_range = options["warm_start_range"]
             if not isinstance(warm_start_range, (tuple, list)) or len(warm_start_range) != 2:
@@ -226,6 +229,15 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
                     break
                 action = int(self.np_random.choice(valid_actions))
                 self._apply_placement(action, account_episode=False)
+                self.warm_start_actions.append(action)
+        elif options is not None and "warm_start_actions" in options:
+            actions = options["warm_start_actions"]
+            if not isinstance(actions, (tuple, list)) or not actions:
+                raise ValueError('options["warm_start_actions"] must be a non-empty sequence')
+            for action in actions:
+                action_index = operator.index(action)
+                self._apply_placement(action_index, account_episode=False)
+                self.warm_start_actions.append(action_index)
         return self._observation(), {"action_mask": self.action_masks()}
 
     def _apply_placement(

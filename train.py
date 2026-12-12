@@ -16,9 +16,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from core.config import load_config
+from core.config import EnvConfig, load_config
 from env.baselines import GreedyDQNPolicy, run_episode
 from env.ev_env import EVSitingEnv
+from env.validation import (
+    attach_validation_summary,
+    build_warm_start_validation_batch,
+    evaluate_warm_start_batch,
+    summarize_validation_rollouts,
+)
 from models.dqn_agent import VanillaDQNAgent
 from utils.seed import set_global_seed
 
@@ -30,16 +36,68 @@ def resolve_device(device: str) -> torch.device:
 
 
 def canonical_evaluation(
-    config: object,
+    config: EnvConfig,
     agent: VanillaDQNAgent,
     seed: int,
+    env: EVSitingEnv | None = None,
 ) -> object:
-    env = EVSitingEnv(config)
+    if env is None:
+        env = EVSitingEnv(config)
     return run_episode(
         env,
         GreedyDQNPolicy(agent),
         seed=seed,
+        seed_global_rng=False,
     )
+
+
+def epsilon_for_episode(
+    episode_idx: int,
+    *,
+    epsilon_start: float,
+    epsilon_end: float,
+    epsilon_decay_episodes: int,
+) -> float:
+    """Return epsilon for a zero-based episode index."""
+    if episode_idx < 0:
+        raise ValueError("episode_idx must be non-negative")
+    if epsilon_decay_episodes <= 0:
+        raise ValueError("epsilon_decay_episodes must be positive")
+    return max(
+        epsilon_end,
+        epsilon_start
+        - (epsilon_start - epsilon_end) * (episode_idx / epsilon_decay_episodes),
+    )
+
+
+TRAINING_CSV_COLUMNS = [
+    "episode",
+    "phase",
+    "epsilon",
+    "epsilon_next",
+    "epsilon_start",
+    "epsilon_end",
+    "epsilon_decay_episodes",
+    "warm_k",
+    "episode_reward",
+    "episode_steps",
+    "captured_demand",
+    "coverage_pct",
+    "loss",
+    "gradient_steps",
+    *[
+        f"warm_{metric}_{stat}"
+        for metric in (
+            "reward",
+            "coverage_pct",
+            "captured_demand",
+            "overlap",
+            "budget_remaining",
+            "steps",
+        )
+        for stat in ("mean", "std")
+    ],
+]
 
 
 def _format_duration(seconds: float) -> str:
@@ -115,6 +173,8 @@ def train_main(
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     env = EVSitingEnv(config)
+    if warm_start_min < 1 or warm_start_max > 6 or warm_start_max < warm_start_min:
+        raise ValueError("Training warm-start bounds must satisfy 1 <= min <= max <= 6")
     agent = VanillaDQNAgent(
         obs_shape=(12, env.grid.rows, env.grid.cols),
         action_dim=env.num_actions,
@@ -133,27 +193,21 @@ def train_main(
     csv_path = output_dir / f"dfcn_dqn_seed{seed}.csv"
     curve_path = output_dir / "dfcn_dqn_curve.png"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    expected_steps = episodes * env.max_steps
-    epsilon_decay_steps = int(expected_steps * 0.80)
     global_training_steps = 0
     best_reward = -float("inf")
+    best_canonical_reward = -float("inf")
     latest_validation_reward: float | None = None
     training_started = perf_counter()
-    fieldnames = [
-        "episode",
-        "phase",
-        "epsilon",
-        "warm_k",
-        "episode_reward",
-        "episode_steps",
-        "captured_demand",
-        "coverage_pct",
-        "loss",
-        "gradient_steps",
-    ]
+    schedule = config.training
+    epsilon = schedule.epsilon_start
+    validation_starts = build_warm_start_validation_batch(
+        config,
+        schedule.validation_seeds,
+    )
+    validation_env = EVSitingEnv(config)
 
     with csv_path.open("w", encoding="utf-8", newline="") as csv_file:
-        csv_writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
+        csv_writer = csv.DictWriter(csv_file, fieldnames=TRAINING_CSV_COLUMNS)
         csv_writer.writeheader()
         csv_file.flush()
 
@@ -170,8 +224,6 @@ def train_main(
             terminated = False
             while not terminated:
                 mask = env.action_masks()
-                epsilon_progress = min(global_training_steps / max(epsilon_decay_steps, 1), 1.0)
-                epsilon = 1.0 + (0.05 - 1.0) * epsilon_progress
                 action = agent.select_action(obs, mask, epsilon=epsilon, rng=rng)
                 next_obs, reward, terminated, truncated, _ = env.step(action)
                 next_mask = env.action_masks()
@@ -196,11 +248,22 @@ def train_main(
             )
             initial_total = float(np.sum(env.initial_demand_raw, dtype=np.float64))
             coverage = 100.0 * total_captured / initial_total if initial_total > 0.0 else 0.0
+            active_epsilon = epsilon
+            epsilon = epsilon_for_episode(
+                episode,
+                epsilon_start=schedule.epsilon_start,
+                epsilon_end=schedule.epsilon_end,
+                epsilon_decay_episodes=schedule.epsilon_decay_episodes,
+            )
             elapsed = perf_counter() - training_started
             train_row: dict[str, float | int] = {
                 "episode": episode,
                 "phase": "train",
-                "epsilon": epsilon,
+                "epsilon": active_epsilon,
+                "epsilon_next": epsilon,
+                "epsilon_start": schedule.epsilon_start,
+                "epsilon_end": schedule.epsilon_end,
+                "epsilon_decay_episodes": schedule.epsilon_decay_episodes,
                 "warm_k": warm_k,
                 "episode_reward": env.total_reward,
                 "episode_steps": env.step_count,
@@ -215,12 +278,24 @@ def train_main(
 
             validation_due = episode % eval_every == 0 or episode == episodes
             if validation_due:
-                canonical = canonical_evaluation(config, agent, seed)
+                canonical = canonical_evaluation(
+                    config, agent, seed, env=validation_env
+                )
                 latest_validation_reward = float(canonical.total_reward)
+                warm_rollouts = evaluate_warm_start_batch(
+                    validation_env,
+                    GreedyDQNPolicy(agent),
+                    validation_starts,
+                )
+                warm_summary = summarize_validation_rollouts(warm_rollouts)
                 eval_row: dict[str, float | int] = {
                     "episode": episode,
                     "phase": "eval",
                     "epsilon": 0.0,
+                    "epsilon_next": epsilon,
+                    "epsilon_start": schedule.epsilon_start,
+                    "epsilon_end": schedule.epsilon_end,
+                    "epsilon_decay_episodes": schedule.epsilon_decay_episodes,
                     "warm_k": 0,
                     "episode_reward": canonical.total_reward,
                     "episode_steps": len(canonical.trajectory),
@@ -229,25 +304,40 @@ def train_main(
                     "loss": 0.0,
                     "gradient_steps": agent.gradient_steps,
                 }
+                attach_validation_summary(eval_row, warm_summary)
                 training_rows.append(eval_row)
                 csv_writer.writerow(eval_row)
                 csv_file.flush()
-                if canonical.total_reward > best_reward:
-                    best_reward = canonical.total_reward
+                batch_reward = warm_summary["reward_mean"]
+                if (
+                    batch_reward > best_reward
+                    or (
+                        batch_reward == best_reward
+                        and canonical.total_reward > best_canonical_reward
+                    )
+                ):
+                    best_reward = batch_reward
+                    best_canonical_reward = canonical.total_reward
                     agent.save(best_path)
 
             if episode == 1 or episode % eval_every == 0 or episode == episodes:
                 elapsed = perf_counter() - training_started
                 eta = elapsed / episode * (episodes - episode)
                 val_text = (
-                    f"{latest_validation_reward:.2f}"
+                    f"{warm_summary['reward_mean']:.2f}"
                     if latest_validation_reward is not None
                     else "--"
                 )
                 best_text = f"{best_reward:.2f}" if np.isfinite(best_reward) else "--"
+                k0_text = (
+                    f"{latest_validation_reward:.2f}"
+                    if latest_validation_reward is not None
+                    else "--"
+                )
                 print(
-                    f"[ep {episode}/{episodes}] eps={epsilon:.3f} | "
+                    f"[ep {episode}/{episodes}] eps={active_epsilon:.3f} | "
                     f"train_r={env.total_reward:.2f} | val_r={val_text} | "
+                    f"k0_r={k0_text} | "
                     f"best_r={best_text} | elapsed={_format_duration(elapsed)} | "
                     f"eta={_format_duration(eta)}",
                     flush=True,

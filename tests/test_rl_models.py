@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -11,8 +12,15 @@ import torch
 
 from core.config import load_config
 from env.ev_env import ARRAY_NAMES, EVSitingEnv
+from env.baselines import RandomValidPolicy
+from env.validation import (
+    build_warm_start_validation_batch,
+    evaluate_warm_start_batch,
+    summarize_validation_rollouts,
+)
 from models.dqn_agent import MaskedReplayBuffer, VanillaDQNAgent
 from models.networks import DilatedFCNQNetwork
+from train import epsilon_for_episode
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env_config.yaml"
 
@@ -115,6 +123,73 @@ def test_canonical_vs_warm_reset(warm_start: tuple[int, int] | None) -> None:
         assert 1 <= warm_count <= 5
 
 
+def test_epsilon_decay_is_episode_indexed_and_clamped() -> None:
+    schedule = {
+        "epsilon_start": 1.0,
+        "epsilon_end": 0.05,
+        "epsilon_decay_episodes": 550,
+    }
+    assert epsilon_for_episode(0, **schedule) == pytest.approx(1.0)
+    assert epsilon_for_episode(275, **schedule) == pytest.approx(0.525)
+    assert epsilon_for_episode(550, **schedule) == pytest.approx(0.05)
+    assert epsilon_for_episode(800, **schedule) == pytest.approx(0.05)
+
+    env = EVSitingEnv(
+        load_config(CONFIG_PATH),
+        layers=_synthetic_layers(hotspot=False),
+    )
+    env.reset(seed=7)
+    active_epsilon = epsilon_for_episode(0, **schedule)
+    for action in (0, 1, 2):
+        env.step(action)
+        assert active_epsilon == 1.0
+    assert epsilon_for_episode(1, **schedule) < active_epsilon
+
+
+def test_training_warm_starts_preserve_existing_stations_and_exclude_zero() -> None:
+    layers = _synthetic_layers(hotspot=False)
+    layers["existing_tier1_count"][0, 0] = 2.0
+    layers["existing_tier2_count"][0, 1] = 1.0
+    env = EVSitingEnv(load_config(CONFIG_PATH), layers=layers)
+    for seed in range(10):
+        env.reset(seed=seed, options={"warm_start_range": (1, 6)})
+        assert 1 <= len(env.warm_start_actions) <= 6
+        assert len(env.warm_start_actions) > 0
+        assert env.step_count == 0
+        assert env.tier1_count[0, 0] >= 2.0
+        assert env.tier2_count[0, 1] >= 1.0
+        assert env.tier1_count[0, 0] == 2.0 + env.placed_tier1_count[0, 0]
+        assert env.tier2_count[0, 1] == 1.0 + env.placed_tier2_count[0, 1]
+
+
+def test_fixed_warm_validation_batch_is_deterministic_and_rng_isolated() -> None:
+    config = load_config(CONFIG_PATH).model_copy(update={"max_steps": 2})
+    layers = _synthetic_layers(hotspot=False)
+    training_rng = np.random.default_rng(2025)
+    state_before = copy.deepcopy(training_rng.bit_generator.state)
+    first = build_warm_start_validation_batch(
+        config, (101, 202), layers=layers
+    )
+    assert training_rng.bit_generator.state == state_before
+    second = build_warm_start_validation_batch(
+        config, (101, 202), layers=layers
+    )
+    assert first == second
+    assert len(first) == 12
+    assert {start.k for start in first} == set(range(1, 7))
+    assert all(len(start.actions) == start.k for start in first)
+
+    env = EVSitingEnv(config, layers=layers)
+    rollouts_a = evaluate_warm_start_batch(env, RandomValidPolicy(9), first)
+    rollouts_b = evaluate_warm_start_batch(env, RandomValidPolicy(9), first)
+    assert [r.total_reward for r in rollouts_a] == pytest.approx(
+        [r.total_reward for r in rollouts_b]
+    )
+    assert summarize_validation_rollouts(rollouts_a) == summarize_validation_rollouts(
+        rollouts_b
+    )
+
+
 def test_train_and_evaluate_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -125,6 +200,7 @@ def test_train_and_evaluate_smoke(
     config_path = tmp_path / "env_config.yaml"
     raw = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     raw["study_area"]["slug"] = "rl-smoke"
+    raw["max_steps"] = 2
     raw["paths"]["raw_dir"] = str(tmp_path / "data" / "raw")
     raw["paths"]["processed_dir"] = str(tmp_path / "data" / "processed")
     config_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
@@ -160,6 +236,12 @@ def test_train_and_evaluate_smoke(
     with result["csv_path"].open(encoding="utf-8", newline="") as stream:
         training_rows = list(csv.DictReader(stream))
     assert sum(row["phase"] == "train" for row in training_rows) == 4
+    assert training_rows[0]["epsilon_start"] == "1.0"
+    assert training_rows[0]["epsilon_end"] == "0.05"
+    assert training_rows[0]["epsilon_decay_episodes"] == "550"
+    validation_rows = [row for row in training_rows if row["phase"] == "eval"]
+    assert len(validation_rows) == 2
+    assert validation_rows[0]["warm_reward_mean"]
 
     eval_result = evaluate_main(
         config_path=config_path,
@@ -177,6 +259,17 @@ def test_train_and_evaluate_smoke(
         "reward_greedy",
         "efficiency_greedy",
     }
+    assert {
+        "total_reward",
+        "warm_reward_mean",
+        "warm_reward_std",
+        "warm_coverage_pct_mean",
+        "warm_budget_remaining_mean",
+    }.issubset(rows[0])
+    dqn_row = next(row for row in rows if row["policy"] == "dfcn_dqn")
+    assert float(dqn_row["total_reward"]) == pytest.approx(
+        eval_result["results"][0].total_reward
+    )
     dqn_dir = tmp_path / "outputs" / "rl-smoke" / "dfcn_dqn"
     assert (dqn_dir / "preview.gpkg").is_file()
     assert (dqn_dir / "preview.html").is_file()

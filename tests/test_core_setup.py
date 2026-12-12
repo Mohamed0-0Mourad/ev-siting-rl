@@ -34,6 +34,10 @@ def test_load_env_config() -> None:
     assert cfg.max_chargers_per_cell == 4
     assert cfg.max_steps == 50
     assert cfg.w_demand == cfg.reward_weights.demand_coverage
+    assert cfg.training.epsilon_start == 1.0
+    assert cfg.training.epsilon_end == 0.05
+    assert cfg.training.epsilon_decay_episodes == 550
+    assert len(cfg.training.validation_seeds) == 2
 
 
 def test_utm36n_grid_625_cells_and_transforms() -> None:

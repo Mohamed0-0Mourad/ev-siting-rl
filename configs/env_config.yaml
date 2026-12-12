@@ -104,3 +104,9 @@ fetch_policy:
 
 openchargemap:
   max_results: 500
+
+training:
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_episodes: 550
+  validation_seeds: [2026, 2027]

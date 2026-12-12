@@ -168,6 +168,27 @@ class OpenChargeMapConfig(BaseModel):
     max_results: int = Field(default=500, gt=0, le=500)
 
 
+class TrainingConfig(BaseModel):
+    """DQN training schedule and fixed robustness-validation seeds."""
+
+    model_config = {"extra": "forbid"}
+
+    epsilon_start: float = Field(default=1.0, ge=0.0, le=1.0)
+    epsilon_end: float = Field(default=0.05, ge=0.0, le=1.0)
+    epsilon_decay_episodes: int = Field(default=550, ge=500, le=600)
+    validation_seeds: tuple[int, ...] = (2026, 2027)
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> TrainingConfig:
+        if self.epsilon_end > self.epsilon_start:
+            raise ValueError("epsilon_end must be <= epsilon_start")
+        if not self.validation_seeds:
+            raise ValueError("training.validation_seeds must not be empty")
+        if len(set(self.validation_seeds)) != len(self.validation_seeds):
+            raise ValueError("training.validation_seeds must be unique")
+        return self
+
+
 class EnvConfig(BaseModel):
     """Validated top-level environment configuration loaded from YAML."""
 
@@ -185,6 +206,7 @@ class EnvConfig(BaseModel):
     paths: PathsConfig = PathsConfig()
     fetch_policy: FetchPolicy = FetchPolicy()
     openchargemap: OpenChargeMapConfig = OpenChargeMapConfig()
+    training: TrainingConfig = TrainingConfig()
 
     @property
     def initial_budget(self) -> float:

@@ -627,14 +627,46 @@ def compute_rollout_kpis(
     }
 
 
-def write_results_summary_csv(results: list[RolloutResult], path: Path) -> Path:
+def write_results_summary_csv(
+    results: list[RolloutResult],
+    path: Path,
+    robustness_by_policy: dict[str, dict[str, float]] | None = None,
+) -> Path:
     """Write all policy comparison rows as the only cross-policy summary format."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    robustness_columns = (
+        tuple(
+            f"warm_{metric}_{stat}"
+            for metric in (
+                "reward",
+                "coverage_pct",
+                "captured_demand",
+                "overlap",
+                "budget_remaining",
+                "steps",
+            )
+            for stat in ("mean", "std")
+        )
+        if robustness_by_policy is not None
+        else ()
+    )
+    fieldnames = (*SUMMARY_COLUMNS, *robustness_columns)
     with output_path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=SUMMARY_COLUMNS)
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
         writer.writeheader()
-        writer.writerows(results_summary_row(result) for result in results)
+        for result in results:
+            row = results_summary_row(result)
+            if robustness_by_policy is not None:
+                row.update(
+                    {
+                        f"warm_{name}": value
+                        for name, value in robustness_by_policy.get(
+                            result.policy_name, {}
+                        ).items()
+                    }
+                )
+            writer.writerow(row)
     return output_path
 
 

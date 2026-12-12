@@ -22,6 +22,11 @@ from env.preview import (
     results_summary_row,
     write_results_summary_csv,
 )
+from env.validation import (
+    build_warm_start_validation_batch,
+    evaluate_warm_start_batch,
+    summarize_validation_rollouts,
+)
 from models.dqn_agent import VanillaDQNAgent
 from utils.seed import set_global_seed
 
@@ -53,6 +58,11 @@ def evaluate_main(
         RewardGreedyPolicy(),
         EfficiencyGreedyPolicy(),
     )
+    validation_starts = build_warm_start_validation_batch(
+        config,
+        config.training.validation_seeds,
+    )
+    validation_env = EVSitingEnv(config)
     grid = GridSpec.from_config(config)
     raw_gpkg_path = (
         Path(config.paths.raw_dir)
@@ -60,10 +70,22 @@ def evaluate_main(
         / "environment.gpkg"
     )
     results = []
+    robustness_by_policy = {}
     for policy in policies:
         rollout_env = EVSitingEnv(config)
-        result = run_episode(rollout_env, policy, seed=effective_seed)
+        result = run_episode(
+            rollout_env,
+            policy,
+            seed=effective_seed,
+            seed_global_rng=False,
+        )
         results.append(result)
+        warm_rollouts = evaluate_warm_start_batch(
+            validation_env,
+            policy,
+            validation_starts,
+        )
+        robustness_by_policy[policy.name] = summarize_validation_rollouts(warm_rollouts)
         if policy.name == "dfcn_dqn":
             export_rollout_preview(
                 result,
@@ -75,6 +97,7 @@ def evaluate_main(
     summary_path = write_results_summary_csv(
         results,
         Path("outputs") / config.study_area.slug / "results_summary.csv",
+        robustness_by_policy=robustness_by_policy,
     )
     rows = [results_summary_row(result) for result in results]
     columns = (
@@ -86,6 +109,8 @@ def evaluate_main(
         ("Coverage %", "demand_coverage_pct", 10),
         ("Overlap", "total_overlap_penalty", 12),
         ("Reward", "total_reward", 10),
+        ("Warm Reward Mean +/- SD", "warm_reward", 24),
+        ("Warm Coverage Mean +/- SD", "warm_coverage", 27),
     )
     print(" | ".join(label.ljust(width) for label, _, width in columns))
     print("-+-".join("-" * width for _, _, width in columns))
@@ -99,6 +124,14 @@ def evaluate_main(
             "demand_coverage_pct": f"{row['demand_coverage_pct']:.2f}",
             "total_overlap_penalty": f"{row['total_overlap_penalty']:.4f}",
             "total_reward": f"{row['total_reward']:.3f}",
+            "warm_reward": (
+                f"{robustness_by_policy[row['policy']]['reward_mean']:.2f} +/- "
+                f"{robustness_by_policy[row['policy']]['reward_std']:.2f}"
+            ),
+            "warm_coverage": (
+                f"{robustness_by_policy[row['policy']]['coverage_pct_mean']:.2f} +/- "
+                f"{robustness_by_policy[row['policy']]['coverage_pct_std']:.2f}"
+            ),
         }
         print(
             " | ".join(
@@ -111,6 +144,7 @@ def evaluate_main(
         "results": results,
         "summary_path": summary_path,
         "checkpoint": checkpoint if checkpoint.is_file() else None,
+        "robustness_by_policy": robustness_by_policy,
     }
 
 
