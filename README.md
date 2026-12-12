@@ -35,9 +35,12 @@ This repository provides a **Gymnasium-compatible spatial environment**, a **mul
 ```bash
 git clone https://github.com/Mohamed0-0Mourad/ev-siting-rl.git
 cd ev-siting-rl
-uv sync --locked
-uv run pytest -v
+uv sync --locked --extra cpu
+uv run --extra cpu pytest -v
 ```
+
+PyTorch is an optional, mutually exclusive extra. Use `--extra cpu` for CPU
+evaluation, or `uv sync --locked --extra cu132` for a CUDA 13.2 training setup.
 
 ### Fetching the geospatial data
 
@@ -103,7 +106,7 @@ and `preview.png` to `outputs/<slug>/<policy_name>/`; the GeoPackage is in
 
 To generate the self-contained interactive satellite rollout explorer (`presentation_explorer.html`) with physical and normalized channel inspection across all policies:
 ```bash
-uv run python -c "from env.rollout_explorer import export_presentation_explorer; export_presentation_explorer()"
+uv run --extra cpu python -c "from env.rollout_explorer import export_presentation_explorer; export_presentation_explorer()"
 ```
 **EPSG:32636**, and the HTML map is interactive in **WGS84**.
 
@@ -112,7 +115,14 @@ uv run python -c "from env.rollout_explorer import export_presentation_explorer;
 Train the vanilla action-masked dilated convolutional DQN on warm-started episodes:
 
 ```bash
-uv run ev-train --episodes 800 --seed 42 --warm-start-min 1 --warm-start-max 6 --utd 2 --eval-every 25 --device auto
+uv run --extra cpu ev-train --episodes 800 --seed 42 --warm-start-min 1 --warm-start-max 6 --utd 2 --eval-every 25 --device auto
+```
+
+For local CUDA training, install and run with the CUDA extra:
+
+```bash
+uv sync --locked --extra cu132
+uv run --extra cu132 ev-train --episodes 800 --seed 42 --device auto
 ```
 
 Training samples $k$ uniformly from `1..6` for every episode reset. Warm-start placements
@@ -146,7 +156,7 @@ Evaluate the best available checkpoint against every baseline on the canonical s
 the fixed warm-start batch:
 
 ```bash
-uv run ev-eval --seed 42 --device cpu
+uv run --extra cpu ev-eval --seed 42 --device cpu
 ```
 
 The evaluator loads `weights/dfcn_dqn_best.pt` when present, otherwise

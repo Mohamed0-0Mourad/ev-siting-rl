@@ -14,8 +14,8 @@ We follow a lightweight 2-person Pull Request workflow to keep `main` green and 
 3. Make your changes while respecting the invariants in [AGENTS.md](AGENTS.md) (keep all domain parameters in `configs/env_config.yaml`, use `EPSG:32636` for metric grid math, and seed entry points via `utils.seed.set_global_seed`).
 4. Run the full test suite locally before committing:
    ```bash
-   uv sync --locked
-   uv run pytest -v
+   uv sync --locked --extra cpu
+   uv run --extra cpu pytest -v
    ```
 5. Push your branch and open a Pull Request targeting `main`:
    ```bash
