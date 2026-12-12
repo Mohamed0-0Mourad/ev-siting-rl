@@ -1,0 +1,231 @@
+# Vanilla Dilated Fully Convolutional DQN
+
+**Issue:** #5  
+**Branch:** `feat/5-vanilla-dfcn-dqn`  
+**Method:** Action-masked vanilla DQN with a dilated fully convolutional spatial Q-head
+
+## 1. Decision problem
+
+`EVSitingEnv` is a constructive, budget-constrained dual-tier Markov decision process
+over a fixed $25 \times 25$ UTM 36N grid. One observation is a float32 tensor
+$s_t \in [-1,1]^{12 \times 25 \times 25}$ containing eight static spatial channels
+and four dynamic channels:
+
+* channels 8-10: normalized residual demand and Tier 1/Tier 2 charger counts;
+* channel 11: remaining budget as a broadcast scalar plane;
+* demand, CAPEX, and counts are the MDP state, not part of a flattened network input.
+
+An action is encoded as
+
+$$
+a = 625\,t + i,\qquad t\in\{0,1\},\ i\in\{0,\ldots,624\},
+$$
+
+where $t=0$ denotes Level 2 AC and $t=1$ denotes DC Fast Charging. Row and column are
+therefore $r=\lfloor i/25\rfloor$ and $c=i\bmod25$. Invalid actions are masked by
+buildability, the per-cell charger limit, and remaining budget.
+
+The immediate reward is
+
+$$
+R_t =
+w_d \frac{m_t}{D_{\max}}
+-w_c \frac{C_t}{B_0}
+-w_o O_t,
+$$
+
+where $m_t$ is marginal unserved demand captured by the selected tier's kernel,
+$C_t$ is location-specific CAPEX, $B_0$ is the initial budget, and $O_t$ is
+episode-captured demand that the candidate kernel overlaps again.
+
+## 2. Warm-start training protocol
+
+The canonical reset, `EVSitingEnv.reset(options=None)`, initializes the state from
+existing chargers and the initial demand, budget, and empty newly placed-charge maps.
+It is the $k=0$ state used for official and periodic evaluation.
+
+Training may request:
+
+```python
+env.reset(seed=seed, options={"warm_start_range": (1, 6)})
+```
+
+For each warm-started episode, the environment samples
+
+$$
+k \sim \mathrm{Uniform}\{k_{\min},k_{\min}+1,\ldots,k_{\max}\}.
+$$
+
+At most $k$ valid random placements are applied using the same internal placement
+transition as `step()`:
+
+1. sample uniformly from `action_masks()`;
+2. deduct location and tier CAPEX;
+3. multiply residual demand by $(1-K_t[:,i])$;
+4. increment tier counts and per-cell station counts;
+5. stop early if no valid action remains.
+
+Warm-start placements are deliberately excluded from `step_count` and
+`total_reward`; they are only a changed reset distribution. Thus, after a warm start,
+the episode's measured placement steps still begin at zero and follow the normal MDP
+termination rule. The canonical $k=0$ state is never used as a warm-started training
+reset and remains reserved for validation and final comparison.
+
+This protocol exposes the network to multiple levels of demand depletion and budget
+headroom while preventing data leakage of the exact empty-state rollout distribution
+into the training reset distribution.
+
+## 3. DFCN architecture
+
+`DilatedFCNQNetwork` preserves spatial structure instead of flattening grid features:
+
+```text
+12x25x25 observation
+  -> Conv2d(12,32,3), replicate padding
+  -> GroupNorm(4,32)
+  -> SiLU
+  -> Conv2d(32,64,1)
+  -> residual dilated block, dilation 1
+  -> residual dilated block, dilation 2
+  -> residual dilated block, dilation 4
+  -> Conv2d(64,32,1)
+  -> SiLU
+  -> Conv2d(32,2,1)
+  -> reshape (B,1250)
+```
+
+Each residual block uses:
+
+```text
+x + Conv3x3(dilation) -> GroupNorm(8) -> SiLU
+  -> Conv3x3(dilation) -> GroupNorm(8)
+  -> SiLU
+```
+
+Replicate padding avoids artificial spatial boundaries at the grid edge. The three
+dilations use receptive-field radii of 1, 2, and 4, producing a cumulative
+$17\times17$ receptive field (`(3x3)` effective span under three block pairs). No
+pooling is used, so every output cell remains aligned to one candidate grid cell.
+
+The final two channels are reshaped to the action order:
+
+* channel 0: Tier 1 actions at indices `0..624`;
+* channel 1: Tier 2 actions at indices `625..1249`.
+
+The network exposes raw Q-values, masked Q-values with invalid entries set to
+`-1e9`, and deterministic masked greedy selection.
+
+## 4. Vanilla DQN target
+
+The agent stores online and target copies of the DFCN. It uses vanilla single-network
+DQN action selection for the target; it does not implement Double DQN.
+
+For a replay transition $(s_t,a_t,r_t,s_{t+1},d_t,m_{t+1})$, the target is
+
+$$
+y_t =
+r_t +
+\gamma(1-d_t)
+\begin{cases}
+\max_{a'\,:\,m_{t+1}(a')=1}
+Q_{\text{target}}(s_{t+1},a'), & m_{t+1}\neq\mathbf0,\\
+0, & m_{t+1}=\mathbf0.
+\end{cases}
+$$
+
+Invalid next-state actions are masked before the maximum. If no next action is valid,
+the bootstrapped continuation is zero rather than propagating `-1e9`.
+
+The replay buffer capacity is 25,000 transitions and stores:
+
+* observation `(12,25,25)`;
+* integer action;
+* unclipped reward;
+* next observation;
+* terminal/done float;
+* next action mask `(1250,)`.
+
+Training uses:
+
+* discount $\gamma=0.99$;
+* AdamW learning rate $3\times10^{-4}$;
+* weight decay $10^{-4}$;
+* batch size 64;
+* SmoothL1/Q regression loss;
+* gradient norm clipping at 1.0;
+* hard target-network synchronization every 500 gradient steps;
+* unclipped continuous rewards.
+
+## 5. Action selection and training schedule
+
+The policy mixes exploration and exploitation through
+
+$$
+\epsilon=
+1.0
+\quad\rightarrow\quad
+0.05
+$$
+
+linearly over 80% of `episodes * max_steps` expected environment steps. With
+probability $\epsilon$, actions are sampled uniformly from `flatnonzero(action_masks())`;
+otherwise the online network selects the highest masked Q-value.
+
+The default training schedule is 800 episodes and two gradient updates per
+environment step after 500 replay warmup transitions (`--utd 2`). Training transitions
+can come from the warm-start reset distribution, but replay content and network updates
+contain no separately learned environment model.
+
+At every `--eval-every` interval, the agent is evaluated greedily with
+`epsilon=0.0` on a canonical reset (`options=None`). The current canonical
+`total_reward` determines whether `weights/dfcn_dqn_best.pt` is replaced. The
+final network is always saved to `weights/dfcn_dqn_final.pt`.
+
+Training writes:
+
+* `outputs/<slug>/training/dfcn_dqn_seed<seed>.csv`;
+* `outputs/<slug>/training/dfcn_dqn_curve.png`;
+* best and final weights under `weights/`.
+
+## 6. Canonical evaluation and comparison
+
+`ev-eval --device cpu` constructs the DFCN-DQN and loads
+`weights/dfcn_dqn_best.pt` if it exists, otherwise `weights/dfcn_dqn_final.pt`.
+All policies then run a canonical $k=0$ rollout:
+
+1. `dfcn_dqn`;
+2. `random`;
+3. `reward_greedy`;
+4. `efficiency_greedy`.
+
+No policy receives warm-start placement in evaluation. The unified
+`outputs/<slug>/results_summary.csv` contains station counts and tier mix, budget
+utilization, initial/residual demand, demand coverage, demand per 100k spent,
+overlap penalty, and total reward.
+
+The DFCN-DQN rollout additionally exports synchronized:
+
+* `outputs/<slug>/dfcn_dqn/preview.gpkg`;
+* `outputs/<slug>/dfcn_dqn/preview.html`;
+* `outputs/<slug>/dfcn_dqn/preview.png`.
+
+The GeoPackage preserves EPSG:32636, while HTML uses WGS84 for Leaflet/Folium
+display. Existing and newly placed stations, catchment radii, shared demand
+color scales, and the KPI dashboard remain synchronized with the CSV and rollout
+trajectory.
+
+## 7. Reproducibility and limitations
+
+`set_global_seed(seed)` seeds Python, NumPy, and PyTorch. `EVSitingEnv` also uses
+Gymnasium's NumPy RNG for environment warm starts and resets. The replay and agent
+classes use independent NumPy and Torch RNG streams where applicable.
+
+This implementation is an initial vanilla value-based spatial baseline, not a
+guaranteed production policy. Its limitations include:
+
+* substantial Q-value scale and training sensitivity;
+* no prioritized replay or distributional value decomposition;
+* no Double DQN target;
+* no curriculum beyond uniform warm-start sampling;
+* no learned world model or uncertainty estimate;
+* no neural-network training dependence on GeoPandas, Rasterio, or Matplotlib.

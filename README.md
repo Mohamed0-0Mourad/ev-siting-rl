@@ -20,8 +20,9 @@ This repository provides a **Gymnasium-compatible spatial environment**, a **mul
 - **Geospatial Data Pipeline:** Fuses **WorldPop (100m)** residential density, **Overture Maps** places, roads, buildings, water and power infrastructure, **Google Open Buildings** 2D footprints, and **OpenChargeMap** existing charging stations.
 - **Model Lineup & Non-RL Baselines:**
   - *Baselines:* Random Valid, Reward Greedy, and Efficiency Greedy policies.
-  - *RL Agents:* Vanilla DQN, Double DQN (DDQN), CNN-DDQN, and CNN + Spatial Self-Attention DDQN.
-- **Reproducible CPU Docker Evaluation:** Pre-trained weights and deterministic evaluation scripts run on CPU in under 5 minutes and export an interactive HTML deployment map.
+  - *RL Agent:* Vanilla action-masked Dilated Fully Convolutional DQN (DFCN-DQN) with a spatial 1250-action Q-value map.
+- **Training Without Canonical-State Leakage:** Training episodes begin with $k \sim \mathrm{Uniform}\{1,\ldots,6\}$ valid warm-start placements, while periodic and final evaluation always start from the canonical $k=0$ state.
+- **Reproducible CPU Evaluation:** Canonical DFCN-DQN evaluation and all baselines run deterministically on CPU and export GeoPackage, HTML, PNG, CSV, and checkpoint artifacts.
 
 ---
 
@@ -101,6 +102,43 @@ uv run ev-preview --policy all --seed 42
 and `preview.png` to `outputs/<slug>/<policy_name>/`; the GeoPackage is in
 **EPSG:32636**, and the HTML map is interactive in **WGS84**.
 
+### Training and evaluating DFCN-DQN
+
+Train the vanilla action-masked dilated convolutional DQN on warm-started episodes:
+
+```bash
+uv run ev-train --episodes 800 --seed 42 --warm-start-min 1 --warm-start-max 6 --utd 2 --eval-every 25 --device auto
+```
+
+Training samples $k$ uniformly from `1..6` for every episode reset. Warm-start placements
+are applied only before episode measurement begins: they change demand, budget, and charger
+counts, but do not increment episode steps or reward. Evaluation callbacks use the canonical
+`k=0` reset, so the exact initial state remains unseen during training.
+
+The main training artifacts are:
+
+```text
+weights/dfcn_dqn_best.pt
+weights/dfcn_dqn_final.pt
+outputs/<slug>/training/dfcn_dqn_seed<seed>.csv
+outputs/<slug>/training/dfcn_dqn_curve.png
+```
+
+Evaluate the best available checkpoint against every baseline on the canonical state:
+
+```bash
+uv run ev-eval --seed 42 --device cpu
+```
+
+The evaluator loads `weights/dfcn_dqn_best.pt` when present, otherwise
+`weights/dfcn_dqn_final.pt`. It writes DFCN-DQN previews under
+`outputs/<slug>/dfcn_dqn/` and the four-policy CSV comparison at
+`outputs/<slug>/results_summary.csv`.
+
+See [Vanilla DFCN-DQN Design and Training](documentation/vanilla_dfcn_dqn.md)
+for the network receptive field, Bellman target, replay format, masking, warm-start
+protocol, and evaluation methodology.
+
 ---
 
 ## Repository Layout
@@ -117,6 +155,8 @@ ev-siting-rl/
 │   └── processed/          # Reserved for processed (25, 25) grid tensors & manifest
 ├── documentation/
 │   ├── data_acquisition.md # Fetch order, requirements, API key, cache behavior
+│   ├── spatial_state_representation_tensor_fusion_specification.md
+│   ├── vanilla_dfcn_dqn.md
 │   └── project_executive_overview_strategic_specification.md
 ├── core/
 │   ├── config.py           # Typed Pydantic configuration loader
@@ -137,7 +177,11 @@ ev-siting-rl/
 │   ├── baselines.py        # Baseline policies and rollout recording
 │   └── preview.py          # GeoPackage, Folium, and Matplotlib previews
 ├── models/
-│   └── base.py             # BaseSitingAgent abstract interface
+│   ├── base.py             # BaseSitingAgent abstract interface
+│   ├── networks.py         # Dilated spatial action-map Q-network
+│   └── dqn_agent.py        # Replay buffer and vanilla masked DQN
+├── train.py                # ev-train entrypoint
+├── evaluate.py             # ev-eval entrypoint
 ├── weights/                # Saved model checkpoints for offline CPU evaluation
 ├── outputs/                # Generated HTML maps & plots (transient outputs ignored)
 └── tests/

@@ -29,6 +29,8 @@ dependencies = [
 ev-fetch = "core.cli:main"
 ev-process = "core.cli:process_main"
 ev-preview = "core.cli:preview_main"
+ev-train = "train:main"
+ev-eval = "evaluate:main"
 
 [build-system]
 requires = ["setuptools>=70"]
@@ -38,6 +40,7 @@ build-backend = "setuptools.build_meta"
 package = true
 
 [tool.setuptools]
+py-modules = ["train", "evaluate"]
 packages = [
     "core",
     "utils",
