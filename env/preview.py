@@ -591,13 +591,21 @@ def _write_png(result: RolloutResult, grid: GridSpec, output_path: Path) -> None
 
 def results_summary_row(result: RolloutResult) -> dict[str, Any]:
     """Build the stable CSV row for one policy rollout."""
+    return compute_rollout_kpis(result)
+
+
+def compute_rollout_kpis(
+    result: RolloutResult,
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Compute the unified cross-policy rollout KPI mapping."""
     initial_total = float(np.sum(result.initial_demand, dtype=np.float64))
     residual_total = float(np.sum(result.residual_demand, dtype=np.float64))
     total_stations = result.stations_tier1 + result.stations_tier2
     overlap = [float(item["overlap_penalty"]) for item in result.trajectory]
     return {
         "policy": result.policy_name,
-        "seed": result.seed,
+        "seed": result.seed if seed is None else int(seed),
         "steps": len(result.trajectory),
         "total_stations": total_stations,
         "tier1_count": result.stations_tier1,

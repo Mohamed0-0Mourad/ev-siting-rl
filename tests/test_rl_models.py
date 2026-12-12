@@ -1,0 +1,172 @@
+"""Offline tests for warm starts, DFCN-DQN, and RL entrypoints."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from core.config import load_config
+from env.ev_env import ARRAY_NAMES, EVSitingEnv
+from models.dqn_agent import MaskedReplayBuffer, VanillaDQNAgent
+from models.networks import DilatedFCNQNetwork
+
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env_config.yaml"
+
+
+def _synthetic_layers(*, hotspot: bool = True) -> dict[str, np.ndarray]:
+    layers = {
+        name: np.zeros((25, 25), dtype=np.float32)
+        for name in ARRAY_NAMES
+    }
+    layers["feasibility_mask"].fill(1.0)
+    layers["capex_tier1"].fill(20_000.0)
+    layers["capex_tier2"].fill(40_000.0)
+    layers["initial_demand_raw"].fill(0.0)
+    if hotspot:
+        layers["initial_demand_raw"][12, 12] = 100.0
+    else:
+        layers["initial_demand_raw"].fill(1.0)
+    layers["coord_x"][:] = np.linspace(-1.0, 1.0, 25, dtype=np.float32)
+    layers["coord_y"][:] = np.linspace(-1.0, 1.0, 25, dtype=np.float32)[:, None]
+    return layers
+
+
+def test_warm_start_range_places_valid_stations_without_episode_accounting() -> None:
+    env = EVSitingEnv(
+        load_config(CONFIG_PATH),
+        layers=_synthetic_layers(hotspot=True),
+    )
+    initial_demand = env.initial_demand_raw.copy()
+    initial_budget = env.initial_budget
+    observation, info = env.reset(
+        seed=123,
+        options={"warm_start_range": (1, 5)},
+    )
+    warm_count = int(
+        np.sum(env.placed_tier1_count + env.placed_tier2_count)
+    )
+    assert 1 <= warm_count <= 5
+    assert env.step_count == 0
+    assert env.total_reward == 0.0
+    assert np.sum(env.initial_demand_raw - env.current_demand) > 0.0
+    assert env.remaining_budget < initial_budget
+    assert np.sum(env.initial_demand_raw - env.current_demand) <= np.sum(initial_demand)
+    assert observation.shape == (12, 25, 25)
+    assert info["action_mask"].shape == (1250,)
+
+
+def test_dilated_fcn_output_and_masked_greedy() -> None:
+    network = DilatedFCNQNetwork()
+    observation = torch.zeros(2, 12, 25, 25, dtype=torch.float32)
+    q_values = network(observation)
+    assert q_values.shape == (2, 1250)
+    mask = torch.zeros(2, 1250, dtype=torch.bool)
+    mask[0, 17] = True
+    mask[1, 1000] = True
+    masked = network.masked_q_values(observation, mask)
+    assert torch.isneginf(masked).sum().item() == 0
+    assert (masked[~mask] == -1e9).all()
+    assert network.select_greedy_action(observation[0], mask[0]) == 17
+    assert network.select_greedy_action(observation[1], mask[1]) == 1000
+
+
+def test_masked_replay_buffer_and_all_false_target() -> None:
+    agent = VanillaDQNAgent(
+        obs_shape=(12, 25, 25),
+        action_dim=1250,
+        batch_size=2,
+    )
+    buffer = agent.replay
+    obs = np.zeros((12, 25, 25), dtype=np.float32)
+    mask = np.zeros(1250, dtype=np.bool_)
+    buffer.add(obs, 10, 1.25, obs, False, mask)
+    buffer.add(obs, 11, -0.5, obs, True, mask)
+    assert len(buffer) == 2
+
+    next_obs = torch.zeros(2, 12, 25, 25, dtype=torch.float32)
+    next_mask = torch.zeros(2, 1250, dtype=torch.bool)
+    rewards = torch.tensor([1.0, 2.0], dtype=torch.float32)
+    dones = torch.tensor([0.0, 1.0], dtype=torch.float32)
+    targets = agent.compute_targets(next_obs, next_mask, rewards, dones)
+    assert torch.isfinite(targets).all()
+    assert torch.all(targets == rewards)
+
+
+@pytest.mark.parametrize("warm_start", [None, (1, 5)])
+def test_canonical_vs_warm_reset(warm_start: tuple[int, int] | None) -> None:
+    env = EVSitingEnv(
+        load_config(CONFIG_PATH),
+        layers=_synthetic_layers(hotspot=False),
+    )
+    options = None if warm_start is None else {"warm_start_range": warm_start}
+    env.reset(seed=7, options=options)
+    warm_count = int(
+        np.sum(env.placed_tier1_count + env.placed_tier2_count)
+    )
+    if warm_start is None:
+        assert warm_count == 0
+        assert env.remaining_budget == env.initial_budget
+        assert env.step_count == 0
+    else:
+        assert 1 <= warm_count <= 5
+
+
+def test_train_and_evaluate_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import yaml
+
+    config_path = tmp_path / "env_config.yaml"
+    raw = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    raw["study_area"]["slug"] = "rl-smoke"
+    raw["paths"]["raw_dir"] = str(tmp_path / "data" / "raw")
+    raw["paths"]["processed_dir"] = str(tmp_path / "data" / "processed")
+    config_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    config = load_config(config_path)
+    from utils.io import TensorStore
+
+    store = TensorStore(tmp_path / "data" / "processed" / "rl-smoke")
+    for name, array in _synthetic_layers(hotspot=False).items():
+        store.save_layer(name, array)
+
+    monkeypatch.chdir(tmp_path)
+    from train import train_main
+    from evaluate import evaluate_main
+
+    result = train_main(
+        config_path=config_path,
+        episodes=4,
+        seed=42,
+        warm_start_min=1,
+        warm_start_max=2,
+        utd=1,
+        eval_every=2,
+        device="cpu",
+    )
+    assert result["final_path"].is_file()
+    assert result["csv_path"].is_file()
+    assert result["curve_path"].is_file()
+
+    eval_result = evaluate_main(
+        config_path=config_path,
+        seed=42,
+        device="cpu",
+    )
+    summary_path = eval_result["summary_path"]
+    assert summary_path.is_file()
+    assert not summary_path.with_suffix(".json").exists()
+    with summary_path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["policy"] for row in rows} == {
+        "dfcn_dqn",
+        "random",
+        "reward_greedy",
+        "efficiency_greedy",
+    }
+    dqn_dir = tmp_path / "outputs" / "rl-smoke" / "dfcn_dqn"
+    assert (dqn_dir / "preview.gpkg").is_file()
+    assert (dqn_dir / "preview.html").is_file()
+    assert (dqn_dir / "preview.png").is_file()

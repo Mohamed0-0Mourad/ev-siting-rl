@@ -70,6 +70,24 @@ class EfficiencyGreedyPolicy:
         return int(valid_actions[int(np.argmax(efficiency))])
 
 
+class GreedyDQNPolicy:
+    """Canonical greedy rollout adapter for a DQN agent."""
+
+    name = "dfcn_dqn"
+
+    def __init__(self, agent: object) -> None:
+        self.agent = agent
+
+    def select_action(self, env: EVSitingEnv) -> int:
+        return int(
+            self.agent.select_action(
+                env._observation(),
+                env.action_masks(),
+                epsilon=0.0,
+            )
+        )
+
+
 @dataclass(frozen=True)
 class RolloutResult:
     """Recorded policy trajectory and grid arrays needed for analysis/export."""
