@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from core.config import load_config
-from core.geo import BoundingBox
+from core.geo import BoundingBox, GridSpec
 from sources import registry
 from sources.augmented_buildings import AugmentedBuildingsSource
 from sources.base import DataSource, SourceRun
@@ -133,6 +133,111 @@ def process_main(argv: Sequence[str] | None = None) -> int:
     shape = result.array_stats["pop_norm"]["shape"]
     total_cells = int(shape[0]) * int(shape[1])
     print(f"Buildable cells: {result.buildable_cell_count}/{total_cells}")
+    return 0
+
+
+def preview_main(argv: Sequence[str] | None = None) -> int:
+    """Run baseline policy rollouts and export comparable inspection previews."""
+    from env.baselines import (
+        EfficiencyGreedyPolicy,
+        RandomValidPolicy,
+        RewardGreedyPolicy,
+        run_episode,
+    )
+    from env.ev_env import EVSitingEnv
+    from env.preview import (
+        export_rollout_preview,
+        results_summary_row,
+        write_results_summary_csv,
+    )
+    from utils.seed import set_global_seed
+
+    parser = argparse.ArgumentParser(
+        prog="ev-preview",
+        description="Run baseline EV siting policies and export rollout previews.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/env_config.yaml"),
+        help="Path to environment YAML configuration.",
+    )
+    parser.add_argument(
+        "--policy",
+        choices=("random", "reward_greedy", "efficiency_greedy", "all"),
+        default="all",
+        help="Baseline policy to run (default: all).",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Episode seed (defaults to the configured seed).",
+    )
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+        seed = config.seed if args.seed is None else args.seed
+        set_global_seed(seed)
+        policies = {
+            "random": RandomValidPolicy(seed=seed),
+            "reward_greedy": RewardGreedyPolicy(),
+            "efficiency_greedy": EfficiencyGreedyPolicy(),
+        }
+        selected = list(policies) if args.policy == "all" else [args.policy]
+        grid = GridSpec.from_config(config)
+        raw_gpkg_path = (
+            Path(config.paths.raw_dir)
+            / config.study_area.slug
+            / "environment.gpkg"
+        )
+        results = []
+        for policy_name in selected:
+            env = EVSitingEnv(config)
+            result = run_episode(env, policies[policy_name], seed=seed)
+            output_dir = Path("outputs") / config.study_area.slug / policy_name
+            export_rollout_preview(result, grid, raw_gpkg_path, output_dir)
+            results.append(result)
+        summary_path = write_results_summary_csv(
+            results, Path("outputs") / config.study_area.slug / "results_summary.csv"
+        )
+    except (OSError, ValueError, RuntimeError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    rows = [results_summary_row(result) for result in results]
+    columns = (
+        ("Policy", "policy", 18),
+        ("Steps", "steps", 5),
+        ("Stations T1/T2", "stations", 14),
+        ("Budget Spent", "budget_spent", 13),
+        ("Remaining", "remaining_budget", 13),
+        ("Coverage %", "demand_coverage_pct", 10),
+        ("Demand/100k", "demand_per_100k_spent", 12),
+        ("Overlap", "total_overlap_penalty", 12),
+        ("Reward", "total_reward", 10),
+    )
+    print(" | ".join(label.ljust(width) for label, _, width in columns))
+    print("-+-".join("-" * width for _, _, width in columns))
+    for row in rows:
+        values = {
+            "policy": row["policy"],
+            "steps": str(row["steps"]),
+            "stations": f"{row['tier1_count']}/{row['tier2_count']}",
+            "budget_spent": f"{row['budget_spent']:,.0f}",
+            "remaining_budget": f"{row['remaining_budget']:,.0f}",
+            "demand_coverage_pct": f"{row['demand_coverage_pct']:.2f}",
+            "demand_per_100k_spent": f"{row['demand_per_100k_spent']:.3f}",
+            "total_overlap_penalty": f"{row['total_overlap_penalty']:.4f}",
+            "total_reward": f"{row['total_reward']:.3f}",
+        }
+        print(
+            " | ".join(
+                values[key].ljust(width)
+                for _, key, width in columns
+            )
+        )
+    print(f"Cross-policy CSV: {summary_path}")
     return 0
 
 

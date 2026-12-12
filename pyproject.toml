@@ -22,11 +22,13 @@ dependencies = [
     "overturemaps>=2.1.1",
     "duckdb>=2.0.1",
     "pyarrow>=26.0.1",
+    "matplotlib>=3.8",
 ]
 
 [project.scripts]
 ev-fetch = "core.cli:main"
 ev-process = "core.cli:process_main"
+ev-preview = "core.cli:preview_main"
 
 [build-system]
 requires = ["setuptools>=70"]

@@ -11,7 +11,7 @@ import torch
 
 from core.config import load_config
 from core.geo import BoundingBox, GridSpec
-from env.ev_env import EVSitingEnv
+from env.ev_env import ARRAY_NAMES, EVSitingEnv
 from models.base import BaseSitingAgent
 from sources.base import DataSource
 from utils.crs import UTM36N_EPSG, WGS84_EPSG, transform_point
@@ -30,6 +30,10 @@ def test_load_env_config() -> None:
     assert cfg.tiers.tier_1_ac.power_kw == pytest.approx(22.0)
     assert cfg.tiers.tier_2_dc.power_kw == pytest.approx(150.0)
     assert cfg.capex.total_budget > 0.0
+    assert cfg.initial_budget == cfg.capex.total_budget
+    assert cfg.max_chargers_per_cell == 4
+    assert cfg.max_steps == 50
+    assert cfg.w_demand == cfg.reward_weights.demand_coverage
 
 
 def test_utm36n_grid_625_cells_and_transforms() -> None:
@@ -94,10 +98,19 @@ def test_abstract_interfaces_and_env_skeleton() -> None:
     assert hasattr(BaseSitingAgent, "select_action")
 
     cfg = load_config(CONFIG_PATH)
-    env = EVSitingEnv(cfg)
+    layers = {
+        name: np.zeros((25, 25), dtype=np.float32)
+        for name in ARRAY_NAMES
+    }
+    layers["feasibility_mask"].fill(1.0)
+    layers["capex_tier1"].fill(20_000.0)
+    layers["capex_tier2"].fill(80_000.0)
+    layers["initial_demand_raw"].fill(1.0)
+    env = EVSitingEnv(cfg, layers=layers)
     assert env.action_space.n == 1250
     obs, info = env.reset(seed=cfg.seed)
-    assert obs["grid"].shape == (4, 25, 25)
+    assert obs.shape == (12, 25, 25)
+    assert obs.dtype == np.float32
     assert info["action_mask"].shape == (1250,)
     assert info["action_mask"].dtype == np.bool_
     assert BoundingBox.from_config(cfg).slug == "west-cairo-10km"

@@ -176,6 +176,8 @@ class EnvConfig(BaseModel):
     seed: int = 42
     study_area: StudyAreaConfig
     grid: GridConfig = GridConfig()
+    max_chargers_per_cell: int = Field(default=4, gt=0)
+    max_steps: int = Field(default=50, gt=0)
     tiers: TiersConfig
     capex: CapexConfig
     reward_weights: RewardWeightsConfig
@@ -183,6 +185,26 @@ class EnvConfig(BaseModel):
     paths: PathsConfig = PathsConfig()
     fetch_policy: FetchPolicy = FetchPolicy()
     openchargemap: OpenChargeMapConfig = OpenChargeMapConfig()
+
+    @property
+    def initial_budget(self) -> float:
+        """Return the canonical episode budget configured under ``capex``."""
+        return self.capex.total_budget
+
+    @property
+    def w_demand(self) -> float:
+        """Reward alias for the backward-compatible demand coverage key."""
+        return self.reward_weights.demand_coverage
+
+    @property
+    def w_capex(self) -> float:
+        """Reward alias for the backward-compatible CAPEX penalty key."""
+        return self.reward_weights.capex_penalty
+
+    @property
+    def w_overlap(self) -> float:
+        """Reward alias for the backward-compatible overlap penalty key."""
+        return self.reward_weights.overlap_penalty
 
 
 def load_config(path: Path | str) -> EnvConfig:

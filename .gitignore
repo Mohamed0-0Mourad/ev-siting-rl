@@ -20,6 +20,8 @@ wandb/
 data/raw/
 outputs/*.html
 outputs/*.png
+outputs/*/*/
+outputs/*/results_summary.csv
 
 # IDE & OS files
 .idea/
