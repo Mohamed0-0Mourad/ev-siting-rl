@@ -115,6 +115,13 @@ are applied only before episode measurement begins: they change demand, budget, 
 counts, but do not increment episode steps or reward. Evaluation callbacks use the canonical
 `k=0` reset, so the exact initial state remains unseen during training.
 
+Exploration decays linearly once per completed episode using
+`training.epsilon_start`, `training.epsilon_end`, and
+`training.epsilon_decay_episodes` in `configs/env_config.yaml`. Checkpoints are selected
+by mean reward over the fixed warm-start validation batch; canonical `k=0` reward is the
+tie-breaker. The default batch has six configured deterministic seeds for each `k=1..6`
+(36 matched layouts total), and is reused at each evaluation checkpoint.
+
 The main training artifacts are:
 
 ```text
@@ -124,7 +131,14 @@ outputs/<slug>/training/dfcn_dqn_seed<seed>.csv
 outputs/<slug>/training/dfcn_dqn_curve.png
 ```
 
-Evaluate the best available checkpoint against every baseline on the canonical state:
+The diagnostic plot includes faint episode rewards, EMA and rolling-median/IQR smoothing,
+a warm-`k`-centered view, and sampled canonical evaluation reward/coverage. Its sampling
+stride and EMA span are configurable under `training.plot_eval_stride` and
+`training.plot_eval_ema_span`. `env.training_plots.plot_training_diagnostics` also accepts
+multiple seed CSVs to show mean ± standard-deviation envelopes.
+
+Evaluate the best available checkpoint against every baseline on the canonical state and
+the fixed warm-start batch:
 
 ```bash
 uv run ev-eval --seed 42 --device cpu
@@ -133,7 +147,18 @@ uv run ev-eval --seed 42 --device cpu
 The evaluator loads `weights/dfcn_dqn_best.pt` when present, otherwise
 `weights/dfcn_dqn_final.pt`. It writes DFCN-DQN previews under
 `outputs/<slug>/dfcn_dqn/` and the four-policy CSV comparison at
-`outputs/<slug>/results_summary.csv`.
+`outputs/<slug>/results_summary.csv`. Per-layout warm-start KPI rows are written to
+`outputs/<slug>/results_per_layout.csv`. Paired reward comparisons are generated and saved
+to `outputs/<slug>/stats_comparison.csv`; rerun them independently with:
+
+```bash
+uv run ev-stats
+```
+
+The paired report compares DFCN-DQN with each baseline on matched `(warm_k, layout_seed)`
+pairs using paired Student's t and Wilcoxon tests, a 10,000-resample paired bootstrap
+95% confidence interval, Cohen's $d_z$, and Holm-Bonferroni adjusted p-values. The
+canonical `k=0` deployment benchmark remains a separate row in `results_summary.csv`.
 
 See [Vanilla DFCN-DQN Design and Training](documentation/vanilla_dfcn_dqn.md)
 for the network receptive field, Bellman target, replay format, masking, warm-start
@@ -149,7 +174,7 @@ ev-siting-rl/
 ├── pyproject.toml          # Python 3.12 dependencies (managed by uv)
 ├── uv.lock                 # Deterministic dependency lockfile
 ├── configs/
-│   └── env_config.yaml     # Study-area bbox, 25x25 grid, charger tiers, CAPEX, reward weights, seed
+│   └── env_config.yaml     # Environment, reward, training, validation, and plot settings
 ├── data/
 │   ├── raw/                # Download caches, environment.gpkg layers, source manifest
 │   └── processed/          # Reserved for processed (25, 25) grid tensors & manifest
@@ -175,7 +200,10 @@ ev-siting-rl/
 ├── env/
 │   ├── ev_env.py           # NumPy EVSitingEnv with action_masks()
 │   ├── baselines.py        # Baseline policies and rollout recording
-│   └── preview.py          # GeoPackage, Folium, and Matplotlib previews
+│   ├── preview.py          # GeoPackage, Folium, and Matplotlib previews
+│   ├── validation.py       # Fixed warm-start layouts and paired rollout records
+│   ├── statistics.py       # Paired tests, bootstrap intervals, and Holm correction
+│   └── training_plots.py   # Smoothed, warm-k-centered, multi-seed diagnostics
 ├── models/
 │   ├── base.py             # BaseSitingAgent abstract interface
 │   ├── networks.py         # Dilated spatial action-map Q-network

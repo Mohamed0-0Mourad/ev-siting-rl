@@ -158,50 +158,75 @@ Training uses:
 
 ## 5. Action selection and training schedule
 
-The policy mixes exploration and exploitation through
+The policy mixes exploration and exploitation through an episode-indexed linear
+schedule. For zero-based episode index $e$:
 
 $$
-\epsilon=
-1.0
-\quad\rightarrow\quad
-0.05
+\epsilon_e = \max\left(\epsilon_{\min},
+\epsilon_{\max} -
+(\epsilon_{\max}-\epsilon_{\min})\frac{e}{E_{\text{decay}}}\right),
 $$
 
-linearly over 80% of `episodes * max_steps` expected environment steps. With
-probability $\epsilon$, actions are sampled uniformly from `flatnonzero(action_masks())`;
-otherwise the online network selects the highest masked Q-value.
+with configured defaults `epsilon_start=1.0`, `epsilon_end=0.05`, and
+`epsilon_decay_episodes=550`. The active value remains fixed throughout an episode;
+it is advanced once after the episode completes. With probability $\epsilon$, actions
+are sampled uniformly from `flatnonzero(action_masks())`; otherwise the online network
+selects the highest masked Q-value.
 
 The default training schedule is 800 episodes and two gradient updates per
 environment step after 500 replay warmup transitions (`--utd 2`). Training transitions
 can come from the warm-start reset distribution, but replay content and network updates
 contain no separately learned environment model.
 
-At every `--eval-every` interval, the agent is evaluated greedily with
-`epsilon=0.0` on a canonical reset (`options=None`). The current canonical
-`total_reward` determines whether `weights/dfcn_dqn_best.pt` is replaced. The
-final network is always saved to `weights/dfcn_dqn_final.pt`.
+At every `--eval-every` interval, the agent is evaluated greedily with `epsilon=0.0`
+on the canonical reset (`options=None`) and on a fixed robustness batch. By default,
+the batch uses six deterministic seeds for each `k=1..6`, for 36 layouts; the configured
+seed list is reused without advancing the training RNG. `k=0` remains excluded from
+training and is reported as the separate canonical deployment scenario. Checkpoint
+selection maximizes mean reward across the warm-start batch, breaking ties with canonical
+reward. The final network is always saved to `weights/dfcn_dqn_final.pt`.
 
 Training writes:
 
 * `outputs/<slug>/training/dfcn_dqn_seed<seed>.csv`;
-* `outputs/<slug>/training/dfcn_dqn_curve.png`;
+* `outputs/<slug>/training/dfcn_dqn_curve.png`, with raw rewards, EMA (span 30),
+  rolling median/IQR (window 35), a warm-`k`-centered diagnostic, and sampled canonical
+  reward/coverage;
 * best and final weights under `weights/`.
+
+The evaluation plot sampling stride and EMA span are controlled by
+`training.plot_eval_stride` (default 50) and `training.plot_eval_ema_span` (default 4).
+The plotting helper accepts multiple per-seed training CSVs and displays mean ± SD
+envelopes for smoothed training and evaluation curves.
 
 ## 6. Canonical evaluation and comparison
 
 `ev-eval --device cpu` constructs the DFCN-DQN and loads
 `weights/dfcn_dqn_best.pt` if it exists, otherwise `weights/dfcn_dqn_final.pt`.
-All policies then run a canonical $k=0$ rollout:
+All policies run a canonical $k=0$ rollout:
 
 1. `dfcn_dqn`;
 2. `random`;
 3. `reward_greedy`;
 4. `efficiency_greedy`.
 
-No policy receives warm-start placement in evaluation. The unified
-`outputs/<slug>/results_summary.csv` contains station counts and tier mix, budget
-utilization, initial/residual demand, demand coverage, demand per 100k spent,
-overlap penalty, and total reward.
+The canonical deployment rollouts do not receive warm-start placements. The separate
+paired robustness batch starts each policy from the same fixed warm-start layout for a
+given `(warm_k, layout_seed)`. The unified
+`outputs/<slug>/results_summary.csv` contains canonical station counts and tier mix,
+budget utilization, initial/residual demand, demand coverage, demand per 100k spent,
+overlap penalty, and total reward, with warm-batch mean/std KPI columns.
+
+The paired warm-layout results are exported to `outputs/<slug>/results_per_layout.csv`
+with one row per policy and matched `(warm_k, layout_seed)` start. Its columns are
+`policy`, `warm_k`, `layout_seed`, `steps`, `tier1_count`, `tier2_count`,
+`budget_remaining`, `coverage_pct`, `captured_demand`, `overlap_penalty`, and
+`total_reward`. The `ev-stats` command compares paired `total_reward` differences
+between DFCN-DQN and each baseline using paired Student t-tests, Wilcoxon signed-rank
+tests, 10,000-resample paired bootstrap 95% confidence intervals, and Cohen's $d_z$.
+Holm-Bonferroni correction is applied across the three baseline comparisons separately
+for the t-test and Wilcoxon p-values. Results are saved to
+`outputs/<slug>/stats_comparison.csv`; evaluation also generates this file automatically.
 
 The DFCN-DQN rollout additionally exports synchronized:
 
