@@ -67,18 +67,37 @@ caching, and output locations.
 
 ---
 
-## 6. Targeted Models & Evaluation Strategy
+## 6. Implemented and Targeted Models & Evaluation Strategy
 
-All models are selected to align directly with DSAI 402 course foundations and interpretable spatial deep learning architectures (trained on GPU, evaluated deterministically on CPU):
+The current implementation aligns directly with DSAI 402 course foundations and
+interpretable spatial deep-learning architectures. It is intentionally lightweight
+and deterministic on CPU.
 
 * **Non-RL Benchmarks:**
-  * **Random Valid Policy:** Establishes a lower-bound baseline over feasible placements.
-  * **Myopic Greedy Heuristic:** Selects the highest immediate demand-to-cost option at each step, illustrating the pitfalls of short-sighted planning.
-* **Deep Reinforcement Learning Lineup:**
-  * **Vanilla DQN & Double DQN (MLP):** Core value-based baselines demonstrating sequential learning and reduction of Q-value overestimation.
-  * **Spatial CNN-Double DQN:** Leverages 2D convolutional layers over the city grid to capture local neighborhood catchment and station spacing patterns.
-  * **CNN + Spatial Attention Double DQN (and optional Maskable PPO):** Adds spatial attention to capture long-range corridor dependencies across the entire $10\text{ km}$ region.
-* **Evaluation Criteria:** Models are compared on total demand coverage, budget efficiency, AC-vs-DC tier balance, and an honest analysis of success cases versus edge-case failure modes.
+  * **Random Valid Policy:** Samples uniformly from the explicit valid-action mask.
+  * **Reward Greedy Policy:** Scores each valid action using the exact immediate environment reward.
+  * **Efficiency Greedy Policy:** Maximizes marginal demand per unit of CAPEX.
+* **Implemented Deep RL Baseline:**
+  * **Vanilla Action-Masked DFCN-DQN:** A 12-channel spatial network uses replicate-padded
+    $3\times3$ convolutions, GroupNorm, SiLU, and dilations `(1,2,4)` to produce a
+    1250-action Q map. Invalid Tier 1/Tier 2-cell actions receive `-1e9` in Q-value
+    selection. Training uses warm-started states, replay, SmoothL1 regression,
+    unclipped rewards, gradient clipping, and a hard-synchronized target network.
+* **Targeted Future Extensions:**
+  * **Double DQN (DDQN):** Replaces target-network greedy action selection with
+    online-network action selection to reduce maximization bias.
+  * **CNN + Spatial Attention:** Adds attention or transformer-style spatial mixing
+    to capture corridor-scale dependencies beyond the dilated FCN receptive field.
+  * **Other On-Policy or Actor-Critic Variants:** Optional Maskable PPO or related
+    methods can compare policy-gradient control against vanilla value learning.
+
+* **Warm-Start Protocol:** Training resets use $k\sim\mathrm{Uniform}\{1,\ldots,6\}$,
+  while periodic and final evaluation use the canonical $k=0$ state, keeping the
+  empty starting state unseen during training.
+* **Evaluation Criteria:** Policies are compared on stations and Tier 1/Tier 2 balance,
+  budget utilization and remaining budget, served/residual demand and coverage,
+  demand per 100k spent, overlap penalty, and total reward. The unified CSV and
+  synchronized GeoPackage/HTML/PNG artifacts support interpretable policy comparison.
 
 ---
 

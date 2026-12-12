@@ -70,6 +70,24 @@ class EfficiencyGreedyPolicy:
         return int(valid_actions[int(np.argmax(efficiency))])
 
 
+class GreedyDQNPolicy:
+    """Canonical greedy rollout adapter for a DQN agent."""
+
+    name = "dfcn_dqn"
+
+    def __init__(self, agent: object) -> None:
+        self.agent = agent
+
+    def select_action(self, env: EVSitingEnv) -> int:
+        return int(
+            self.agent.select_action(
+                env._observation(),
+                env.action_masks(),
+                epsilon=0.0,
+            )
+        )
+
+
 @dataclass(frozen=True)
 class RolloutResult:
     """Recorded policy trajectory and grid arrays needed for analysis/export."""
@@ -107,16 +125,19 @@ def run_episode(
     env: EVSitingEnv,
     policy: BasePolicy,
     seed: int | None = None,
+    reset_options: dict[str, Any] | None = None,
+    seed_global_rng: bool = True,
 ) -> RolloutResult:
     """Run one policy episode and return its complete step and grid results."""
     effective_seed = seed
     if effective_seed is None:
         effective_seed = policy.seed if isinstance(policy, RandomValidPolicy) else env.config.seed
-    set_global_seed(effective_seed)
+    if seed_global_rng:
+        set_global_seed(effective_seed)
     if isinstance(policy, RandomValidPolicy):
         policy.reset(effective_seed)
 
-    observation, _ = env.reset(seed=effective_seed)
+    observation, _ = env.reset(seed=effective_seed, options=reset_options)
     trajectory: list[dict[str, Any]] = []
     terminated = False
     while not terminated and np.any(env.action_masks()):

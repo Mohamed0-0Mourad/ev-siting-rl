@@ -131,6 +131,7 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
         self.remaining_budget = self.initial_budget
         self.step_count = 0
         self.total_reward = 0.0
+        self.warm_start_actions: list[int] = []
 
     def _observation(self) -> np.ndarray:
         dynamic = np.stack(
@@ -210,14 +211,44 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         self._reset_state()
+        if options is not None and "warm_start_range" in options and "warm_start_actions" in options:
+            raise ValueError("Specify only one of warm_start_range or warm_start_actions")
+        if options is not None and "warm_start_range" in options:
+            warm_start_range = options["warm_start_range"]
+            if not isinstance(warm_start_range, (tuple, list)) or len(warm_start_range) != 2:
+                raise ValueError(
+                    'options["warm_start_range"] must be a (k_min, k_max) pair'
+                )
+            k_min, k_max = int(warm_start_range[0]), int(warm_start_range[1])
+            if k_min < 0 or k_max < k_min:
+                raise ValueError("warm_start_range must satisfy 0 <= k_min <= k_max")
+            k = int(self.np_random.integers(k_min, k_max + 1))
+            for _ in range(k):
+                valid_actions = np.flatnonzero(self.action_masks())
+                if valid_actions.size == 0:
+                    break
+                action = int(self.np_random.choice(valid_actions))
+                self._apply_placement(action, account_episode=False)
+                self.warm_start_actions.append(action)
+        elif options is not None and "warm_start_actions" in options:
+            actions = options["warm_start_actions"]
+            if not isinstance(actions, (tuple, list)) or not actions:
+                raise ValueError('options["warm_start_actions"] must be a non-empty sequence')
+            for action in actions:
+                action_index = operator.index(action)
+                self._apply_placement(action_index, account_episode=False)
+                self.warm_start_actions.append(action_index)
         return self._observation(), {"action_mask": self.action_masks()}
 
-    def step(
-        self, action: int
-    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+    def _apply_placement(
+        self,
+        action: int,
+        *,
+        account_episode: bool,
+    ) -> tuple[float, float, float, dict[str, Any]]:
+        """Apply exact transition physics once and optionally account episode totals."""
         action_index, tier_idx, row, col = self._decode_action(action)
-        masks = self.action_masks()
-        if not masks[action_index]:
+        if not self.action_masks()[action_index]:
             raise ValueError(f"Action {action_index} is invalid in the current state")
 
         marginal_demand, capex, overlap_penalty = self.evaluate_action_metrics(action_index)
@@ -235,14 +266,13 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
             - self.w_capex * (capex / self.initial_budget)
             - self.w_overlap * overlap_penalty
         )
-        self.step_count += 1
-        self.total_reward += reward
         total_captured_demand = float(
             np.sum(self.initial_demand_raw - self.current_demand, dtype=np.float64)
         )
-        terminated = bool(
-            self.step_count >= self.max_steps or not np.any(self.action_masks())
-        )
+        if account_episode:
+            self.step_count += 1
+            self.total_reward += reward
+
         tier = tier_idx + 1
         info = {
             "row": row,
@@ -259,6 +289,21 @@ class EVSitingEnv(gym.Env[np.ndarray, int]):
             "remaining_budget": self.remaining_budget,
             "total_captured_demand": total_captured_demand,
         }
+        return reward, marginal_demand, capex, info
+
+    def step(
+        self, action: int
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        action_index, tier_idx, row, col = self._decode_action(action)
+        masks = self.action_masks()
+        if not masks[action_index]:
+            raise ValueError(f"Action {action_index} is invalid in the current state")
+        reward, _, _, info = self._apply_placement(
+            action_index, account_episode=True
+        )
+        terminated = bool(
+            self.step_count >= self.max_steps or not np.any(self.action_masks())
+        )
         return self._observation(), float(reward), terminated, False, info
 
     def render(self) -> str:
