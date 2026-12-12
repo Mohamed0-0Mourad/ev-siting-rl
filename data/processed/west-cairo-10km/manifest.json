@@ -1,0 +1,338 @@
+{
+  "_metadata": {
+    "array_statistics": {
+      "building_coverage_ratio": {
+        "dtype": "float32",
+        "max": 0.3835712671279907,
+        "mean": 0.12249943614006042,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "capex_tier1": {
+        "dtype": "float32",
+        "max": 62567.125,
+        "mean": 40663.09765625,
+        "min": 20545.861328125,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "capex_tier2": {
+        "dtype": "float32",
+        "max": 250268.5,
+        "mean": 162652.390625,
+        "min": 82183.4453125,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "coord_x": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 3.051757735406113e-09,
+        "min": -1.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "coord_y": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.0,
+        "min": -1.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "existing_stations": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.08160000294446945,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "existing_tier1_count": {
+        "dtype": "float32",
+        "max": 12.0,
+        "mean": 0.2671999931335449,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "existing_tier2_count": {
+        "dtype": "float32",
+        "max": 9.0,
+        "mean": 0.05920000001788139,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "feasibility_mask": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.91839998960495,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "initial_demand_raw": {
+        "dtype": "float32",
+        "max": 71.70892333984375,
+        "mean": 11.13853931427002,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "poi_attractiveness": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.03333256021142006,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "pop_norm": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.519842267036438,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "road_corridor_density": {
+        "dtype": "float32",
+        "max": 1.0,
+        "mean": 0.21833764016628265,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      },
+      "substation_proximity": {
+        "dtype": "float32",
+        "max": 0.9899008274078369,
+        "mean": 0.3690299689769745,
+        "min": 0.0,
+        "shape": [
+          25,
+          25
+        ]
+      }
+    },
+    "buildable_cell_count": 574,
+    "config_hash": "d24f52acd3e6db6d7f75f76df9ed4a58b8e736497f6f874d59904ac7921302d4",
+    "fusion_parameters": {
+      "alpha_site": 0.5,
+      "base_cost_t1": 20000.0,
+      "base_cost_t2": 80000.0,
+      "beta_grid_t1": 5.999999999999999,
+      "beta_grid_t2": 23.999999999999996,
+      "demand_scale_factor": 100.0,
+      "eta_t1": 0.35,
+      "eta_t2": 0.65,
+      "lambda_t1_m": 400.0,
+      "lambda_t2_m": 1000.0,
+      "max_substation_dist_m": 5000.0
+    },
+    "grid": {
+      "cell_area_m2": 196178.3425746344,
+      "cell_height_m": 450.51523338917644,
+      "cell_width_m": 435.4532944398047,
+      "crs_epsg": 32636,
+      "shape": [
+        25,
+        25
+      ]
+    },
+    "input_hashes": {
+      "environment_gpkg": "bf48a280f86217bf286bf34a2698dc81cab0d1d1617ac12049dcbac5eb664512",
+      "worldpop": "7853c7c7937d686f35a9ab0ca9d903b604c6697d1d99e86cd8dd5e542d24d8e2"
+    },
+    "pipeline_version": "tensor-fusion-v1",
+    "source_fallbacks": {
+      "buildings": "augmented_buildings",
+      "infrastructure": "substation_or_transformer"
+    },
+    "warning_counts": {
+      "unclassified_poi_categories": 8,
+      "unknown_road_classes": 291
+    }
+  },
+  "building_coverage_ratio": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "building_coverage_ratio.npy",
+    "name": "building_coverage_ratio",
+    "sha256": "86f74f677a5c0fd176fa52f92ab29427231d80b0d3a9d21302cf1b6c1a8c8d93",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "capex_tier1": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "capex_tier1.npy",
+    "name": "capex_tier1",
+    "sha256": "e04dc1788380ef7c2c6c64f2ffdede1801263cd3fff95daf87f15458bbfbfa85",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "capex_tier2": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "capex_tier2.npy",
+    "name": "capex_tier2",
+    "sha256": "e87e24520a0b373ba7bb0d837d6417297e85689767879907bc24af4539603d9a",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "coord_x": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "coord_x.npy",
+    "name": "coord_x",
+    "sha256": "7cf62fa71993749d0f3c1a5d8db07a45ba3ce35531deecc763d07c030a9e8121",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "coord_y": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "coord_y.npy",
+    "name": "coord_y",
+    "sha256": "134c40cf374e350e8120f92017c901b79f31e7309947525f7e9d2d585b5a3188",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "existing_stations": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "existing_stations.npy",
+    "name": "existing_stations",
+    "sha256": "76209c6f60f0054c81d430be837f79409439527c5aed0f22ec4aa865ba700f9f",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "existing_tier1_count": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "existing_tier1_count.npy",
+    "name": "existing_tier1_count",
+    "sha256": "742a2a0cb13175bda40fbd8b258c5ffd5632df79df91099c53b5417c423aca21",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "existing_tier2_count": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "existing_tier2_count.npy",
+    "name": "existing_tier2_count",
+    "sha256": "f1d554eac0e7ac395888f1070cd2f723a7a62ea3dc1791295a9877f98f0e4712",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "feasibility_mask": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "feasibility_mask.npy",
+    "name": "feasibility_mask",
+    "sha256": "0f9c7b4e056040ad829cc655d4924744dc4756f74a79ad95feef2ca7101cf68e",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "initial_demand_raw": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "initial_demand_raw.npy",
+    "name": "initial_demand_raw",
+    "sha256": "2962c9c003e9ff5946eacc8ccc3dc4e07644fd6da4887680d77ba191c1c11816",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "poi_attractiveness": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "poi_attractiveness.npy",
+    "name": "poi_attractiveness",
+    "sha256": "becbd8a0ae474a8d5fb2eabed8847e37dea8f024584ed0728934639c92ba7bdb",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "pop_norm": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "pop_norm.npy",
+    "name": "pop_norm",
+    "sha256": "80a50e1844e52b91ca886becbf3ce29de299bd93bcacd360c6bb903a10505d4c",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "road_corridor_density": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "road_corridor_density.npy",
+    "name": "road_corridor_density",
+    "sha256": "47eb891d1c263c6b46d1f3bc1e1c9cc1d11a8cd9caf2f67a30c656b0d7acb677",
+    "shape": [
+      25,
+      25
+    ]
+  },
+  "substation_proximity": {
+    "crs_epsg": 32636,
+    "dtype": "float32",
+    "filename": "substation_proximity.npy",
+    "name": "substation_proximity",
+    "sha256": "53088b90f99a245c381a7e1a5c4c55038fddf906e60ab2c852e97f86864c0c45",
+    "shape": [
+      25,
+      25
+    ]
+  }
+}

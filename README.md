@@ -100,6 +100,11 @@ uv run ev-preview --policy all --seed 42
 `ev-preview` also accepts `--policy random`, `--policy reward_greedy`, or
 `--policy efficiency_greedy`. Each rollout writes `preview.gpkg`, `preview.html`,
 and `preview.png` to `outputs/<slug>/<policy_name>/`; the GeoPackage is in
+
+To generate the self-contained interactive satellite rollout explorer (`presentation_explorer.html`) with physical and normalized channel inspection across all policies:
+```bash
+uv run python -c "from env.rollout_explorer import export_presentation_explorer; export_presentation_explorer()"
+```
 **EPSG:32636**, and the HTML map is interactive in **WGS84**.
 
 ### Training and evaluating DFCN-DQN
@@ -201,6 +206,7 @@ ev-siting-rl/
 │   ├── ev_env.py           # NumPy EVSitingEnv with action_masks()
 │   ├── baselines.py        # Baseline policies and rollout recording
 │   ├── preview.py          # GeoPackage, Folium, and Matplotlib previews
+│   ├── rollout_explorer.py # Self-contained satellite rollout HTML explorer exporter
 │   ├── validation.py       # Fixed warm-start layouts and paired rollout records
 │   ├── statistics.py       # Paired tests, bootstrap intervals, and Holm correction
 │   └── training_plots.py   # Smoothed, warm-k-centered, multi-seed diagnostics
@@ -210,6 +216,7 @@ ev-siting-rl/
 │   └── dqn_agent.py        # Replay buffer and vanilla masked DQN
 ├── train.py                # ev-train entrypoint
 ├── evaluate.py             # ev-eval entrypoint
+├── presentation_explorer.html # Self-contained interactive satellite rollout explorer
 ├── weights/                # Saved model checkpoints for offline CPU evaluation
 ├── outputs/                # Generated HTML maps & plots (transient outputs ignored)
 └── tests/
