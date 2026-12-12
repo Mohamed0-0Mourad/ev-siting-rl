@@ -11,7 +11,7 @@ import torch
 
 from core.config import load_config
 from core.geo import BoundingBox, GridSpec
-from env.ev_env import EVSitingEnv
+from env.ev_env import ARRAY_NAMES, EVSitingEnv
 from models.base import BaseSitingAgent
 from sources.base import DataSource
 from utils.crs import UTM36N_EPSG, WGS84_EPSG, transform_point
@@ -98,7 +98,15 @@ def test_abstract_interfaces_and_env_skeleton() -> None:
     assert hasattr(BaseSitingAgent, "select_action")
 
     cfg = load_config(CONFIG_PATH)
-    env = EVSitingEnv(cfg)
+    layers = {
+        name: np.zeros((25, 25), dtype=np.float32)
+        for name in ARRAY_NAMES
+    }
+    layers["feasibility_mask"].fill(1.0)
+    layers["capex_tier1"].fill(20_000.0)
+    layers["capex_tier2"].fill(80_000.0)
+    layers["initial_demand_raw"].fill(1.0)
+    env = EVSitingEnv(cfg, layers=layers)
     assert env.action_space.n == 1250
     obs, info = env.reset(seed=cfg.seed)
     assert obs.shape == (12, 25, 25)
