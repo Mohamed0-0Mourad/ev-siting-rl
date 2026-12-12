@@ -9,10 +9,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from time import perf_counter
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
@@ -25,6 +21,7 @@ from env.validation import (
     evaluate_warm_start_batch,
     summarize_validation_rollouts,
 )
+from env.training_plots import plot_training_diagnostics
 from models.dqn_agent import VanillaDQNAgent
 from utils.seed import set_global_seed
 
@@ -111,52 +108,6 @@ def _format_duration(seconds: float) -> str:
     return f"{remaining_seconds}s"
 
 
-def _write_progress_curve(path: Path, rows: list[dict[str, float | int]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    train_rows = [row for row in rows if row["phase"] == "train"]
-    eval_rows = [row for row in rows if row["phase"] == "eval"]
-    figure, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
-    axes[0].plot(
-        [int(row["episode"]) for row in train_rows],
-        [float(row["episode_reward"]) for row in train_rows],
-        color="#2563eb",
-        label="Training",
-    )
-    if eval_rows:
-        axes[0].plot(
-            [int(row["episode"]) for row in eval_rows],
-            [float(row["episode_reward"]) for row in eval_rows],
-            color="#dc2626",
-            marker="o",
-            label="Canonical eval",
-        )
-    axes[0].set_title("Episode Reward")
-    axes[0].set_xlabel("Episode")
-    axes[0].legend(loc="best")
-    axes[0].grid(alpha=0.3)
-    axes[1].plot(
-        [int(row["episode"]) for row in train_rows],
-        [float(row["coverage_pct"]) for row in train_rows],
-        color="#059669",
-        label="Training coverage",
-    )
-    if eval_rows:
-        axes[1].plot(
-            [int(row["episode"]) for row in eval_rows],
-            [float(row["coverage_pct"]) for row in eval_rows],
-            color="#dc2626",
-            marker="o",
-            label="Canonical eval",
-        )
-    axes[1].set_title("Demand Coverage")
-    axes[1].set_xlabel("Episode")
-    axes[1].set_ylabel("%")
-    axes[1].legend(loc="best")
-    axes[1].grid(alpha=0.3)
-    figure.savefig(path, dpi=200)
-    plt.close(figure)
-
-
 def train_main(
     *,
     config_path: Path | str = Path("configs/env_config.yaml"),
@@ -184,7 +135,6 @@ def train_main(
         lr=3e-4,
         batch_size=64,
     )
-    training_rows: list[dict[str, float | int]] = []
     weights_dir = Path("weights")
     weights_dir.mkdir(parents=True, exist_ok=True)
     best_path = weights_dir / "dfcn_dqn_best.pt"
@@ -272,7 +222,6 @@ def train_main(
                 "loss": float(episode_loss.item()) / update_count if update_count else 0.0,
                 "gradient_steps": agent.gradient_steps,
             }
-            training_rows.append(train_row)
             csv_writer.writerow(train_row)
             csv_file.flush()
 
@@ -305,7 +254,6 @@ def train_main(
                     "gradient_steps": agent.gradient_steps,
                 }
                 attach_validation_summary(eval_row, warm_summary)
-                training_rows.append(eval_row)
                 csv_writer.writerow(eval_row)
                 csv_file.flush()
                 batch_reward = warm_summary["reward_mean"]
@@ -344,7 +292,13 @@ def train_main(
                 )
 
     agent.save(final_path)
-    _write_progress_curve(curve_path, training_rows)
+    plot_training_diagnostics(
+        [csv_path],
+        curve_path,
+        epsilon_decay_episodes=schedule.epsilon_decay_episodes,
+        eval_stride=schedule.plot_eval_stride,
+        eval_ema_span=schedule.plot_eval_ema_span,
+    )
     return {
         "best_path": best_path,
         "final_path": final_path,

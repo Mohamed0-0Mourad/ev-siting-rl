@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,20 @@ VALIDATION_METRICS = (
     "overlap",
     "budget_remaining",
     "steps",
+)
+
+PER_LAYOUT_COLUMNS = (
+    "policy",
+    "warm_k",
+    "layout_seed",
+    "steps",
+    "tier1_count",
+    "tier2_count",
+    "budget_remaining",
+    "coverage_pct",
+    "captured_demand",
+    "overlap_penalty",
+    "total_reward",
 )
 
 
@@ -107,3 +123,40 @@ def attach_validation_summary(
     """Add named warm-validation statistics to an existing CSV row."""
     row.update({f"{prefix}_{name}": value for name, value in summary.items()})
     return row
+
+
+def write_per_layout_results_csv(
+    path: Path,
+    results_by_policy: dict[
+        str, tuple[tuple[WarmStartValidationStart, ...], tuple[RolloutResult, ...]]
+    ],
+) -> Path:
+    """Persist each policy's KPI results for every fixed validation layout."""
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=PER_LAYOUT_COLUMNS)
+        writer.writeheader()
+        for policy, (starts, rollouts) in results_by_policy.items():
+            if len(starts) != len(rollouts):
+                raise ValueError(f"{policy} has mismatched validation starts and rollouts")
+            for start, result in zip(starts, rollouts, strict=True):
+                writer.writerow(
+                    {
+                        "policy": policy,
+                        "warm_k": start.k,
+                        "layout_seed": start.seed,
+                        "steps": len(result.trajectory),
+                        "tier1_count": result.stations_tier1,
+                        "tier2_count": result.stations_tier2,
+                        "budget_remaining": result.remaining_budget,
+                        "coverage_pct": result.coverage_percent,
+                        "captured_demand": result.total_captured_demand,
+                        "overlap_penalty": sum(
+                            float(item["overlap_penalty"])
+                            for item in result.trajectory
+                        ),
+                        "total_reward": result.total_reward,
+                    }
+                )
+    return output_path

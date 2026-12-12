@@ -169,14 +169,23 @@ class OpenChargeMapConfig(BaseModel):
 
 
 class TrainingConfig(BaseModel):
-    """DQN training schedule and fixed robustness-validation seeds."""
+    """DQN schedule, validation seeds, and diagnostic plot settings."""
 
     model_config = {"extra": "forbid"}
 
     epsilon_start: float = Field(default=1.0, ge=0.0, le=1.0)
     epsilon_end: float = Field(default=0.05, ge=0.0, le=1.0)
     epsilon_decay_episodes: int = Field(default=550, ge=500, le=600)
-    validation_seeds: tuple[int, ...] = (2026, 2027)
+    validation_seeds: tuple[int, ...] = (
+        2026,
+        2027,
+        2028,
+        2029,
+        2030,
+        2031,
+    )
+    plot_eval_stride: int = Field(default=50, gt=0)
+    plot_eval_ema_span: int = Field(default=4, gt=0)
 
     @model_validator(mode="after")
     def validate_schedule(self) -> TrainingConfig:

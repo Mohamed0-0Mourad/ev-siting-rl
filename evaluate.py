@@ -26,8 +26,10 @@ from env.validation import (
     build_warm_start_validation_batch,
     evaluate_warm_start_batch,
     summarize_validation_rollouts,
+    write_per_layout_results_csv,
 )
 from models.dqn_agent import VanillaDQNAgent
+from env.statistics import compare_per_layout_results, print_statistics_table
 from utils.seed import set_global_seed
 
 
@@ -71,6 +73,7 @@ def evaluate_main(
     )
     results = []
     robustness_by_policy = {}
+    per_layout_by_policy = {}
     for policy in policies:
         rollout_env = EVSitingEnv(config)
         result = run_episode(
@@ -86,6 +89,7 @@ def evaluate_main(
             validation_starts,
         )
         robustness_by_policy[policy.name] = summarize_validation_rollouts(warm_rollouts)
+        per_layout_by_policy[policy.name] = (validation_starts, warm_rollouts)
         if policy.name == "dfcn_dqn":
             export_rollout_preview(
                 result,
@@ -99,6 +103,12 @@ def evaluate_main(
         Path("outputs") / config.study_area.slug / "results_summary.csv",
         robustness_by_policy=robustness_by_policy,
     )
+    per_layout_path = write_per_layout_results_csv(
+        Path("outputs") / config.study_area.slug / "results_per_layout.csv",
+        per_layout_by_policy,
+    )
+    stats_path = Path("outputs") / config.study_area.slug / "stats_comparison.csv"
+    statistical_rows = compare_per_layout_results(per_layout_path, stats_path, seed=effective_seed)
     rows = [results_summary_row(result) for result in results]
     columns = (
         ("Policy", "policy", 18),
@@ -140,11 +150,17 @@ def evaluate_main(
             )
         )
     print(f"Cross-policy CSV: {summary_path}")
+    print(f"Per-layout CSV: {per_layout_path}")
+    print_statistics_table(statistical_rows)
+    print(f"Statistical comparison CSV: {stats_path}")
     return {
         "results": results,
         "summary_path": summary_path,
         "checkpoint": checkpoint if checkpoint.is_file() else None,
         "robustness_by_policy": robustness_by_policy,
+        "per_layout_path": per_layout_path,
+        "stats_path": stats_path,
+        "statistical_rows": statistical_rows,
     }
 
 

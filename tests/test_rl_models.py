@@ -18,6 +18,8 @@ from env.validation import (
     evaluate_warm_start_batch,
     summarize_validation_rollouts,
 )
+from env.statistics import compare_per_layout_results
+from env.training_plots import plot_training_diagnostics
 from models.dqn_agent import MaskedReplayBuffer, VanillaDQNAgent
 from models.networks import DilatedFCNQNetwork
 from train import epsilon_for_episode
@@ -190,6 +192,101 @@ def test_fixed_warm_validation_batch_is_deterministic_and_rng_isolated() -> None
     )
 
 
+def test_paired_statistics_use_matched_layouts_and_write_adjusted_results(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "per_layout.csv"
+    output_path = tmp_path / "stats.csv"
+    fields = (
+        "policy",
+        "warm_k",
+        "layout_seed",
+        "total_reward",
+    )
+    with input_path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for policy, offset in (
+            ("dfcn_dqn", 2.0),
+            ("random", 0.0),
+            ("reward_greedy", 0.5),
+            ("efficiency_greedy", 1.0),
+        ):
+            for seed in range(10, 16):
+                writer.writerow(
+                    {
+                        "policy": policy,
+                        "warm_k": seed % 3 + 1,
+                        "layout_seed": seed,
+                        "total_reward": seed * 0.1 + offset,
+                    }
+                )
+    rows = compare_per_layout_results(
+        input_path,
+        output_path,
+        seed=7,
+        bootstrap_resamples=10_000,
+    )
+    assert output_path.is_file()
+    assert [row["baseline"] for row in rows] == [
+        "random",
+        "reward_greedy",
+        "efficiency_greedy",
+    ]
+    assert all(row["n_pairs"] == 6 for row in rows)
+    assert all(row["mean_reward_difference"] > 0.0 for row in rows)
+    assert all(0.0 <= row["holm_t_p_value"] <= 1.0 for row in rows)
+    assert all(row["bootstrap_ci_95_low"] <= row["bootstrap_ci_95_high"] for row in rows)
+
+
+def test_training_plot_supports_multiple_seed_csvs(tmp_path: Path) -> None:
+    csv_paths = []
+    for seed, shift in ((1, 0.0), (2, 1.0)):
+        path = tmp_path / f"seed{seed}.csv"
+        csv_paths.append(path)
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=(
+                    "episode",
+                    "phase",
+                    "episode_reward",
+                    "warm_k",
+                    "coverage_pct",
+                ),
+            )
+            writer.writeheader()
+            for episode in range(1, 7):
+                writer.writerow(
+                    {
+                        "episode": episode,
+                        "phase": "train",
+                        "episode_reward": episode + shift,
+                        "warm_k": (episode - 1) % 6 + 1,
+                        "coverage_pct": 0.0,
+                    }
+                )
+            for episode in (3, 6):
+                writer.writerow(
+                    {
+                        "episode": episode,
+                        "phase": "eval",
+                        "episode_reward": episode + shift,
+                        "warm_k": 0,
+                        "coverage_pct": 10.0 * episode,
+                    }
+                )
+    output = plot_training_diagnostics(
+        csv_paths,
+        tmp_path / "multi_seed.png",
+        epsilon_decay_episodes=5,
+        eval_stride=3,
+        eval_ema_span=4,
+    )
+    assert output.is_file()
+    assert output.stat().st_size > 0
+
+
 def test_train_and_evaluate_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -250,6 +347,8 @@ def test_train_and_evaluate_smoke(
     )
     summary_path = eval_result["summary_path"]
     assert summary_path.is_file()
+    assert eval_result["per_layout_path"].is_file()
+    assert eval_result["stats_path"].is_file()
     assert not summary_path.with_suffix(".json").exists()
     with summary_path.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -259,6 +358,17 @@ def test_train_and_evaluate_smoke(
         "reward_greedy",
         "efficiency_greedy",
     }
+    with eval_result["per_layout_path"].open(encoding="utf-8", newline="") as stream:
+        per_layout_rows = list(csv.DictReader(stream))
+    assert len(per_layout_rows) == 4 * 6 * len(config.training.validation_seeds)
+    assert {row["warm_k"] for row in per_layout_rows} == set("123456")
+    assert all(
+        {"layout_seed", "overlap_penalty", "total_reward"}.issubset(row)
+        for row in per_layout_rows
+    )
+    assert len(eval_result["statistical_rows"]) == 3
+    assert all(row["n_pairs"] == 6 * len(config.training.validation_seeds)
+               for row in eval_result["statistical_rows"])
     assert {
         "total_reward",
         "warm_reward_mean",

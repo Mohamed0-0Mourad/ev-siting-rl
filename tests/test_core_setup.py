@@ -37,7 +37,9 @@ def test_load_env_config() -> None:
     assert cfg.training.epsilon_start == 1.0
     assert cfg.training.epsilon_end == 0.05
     assert cfg.training.epsilon_decay_episodes == 550
-    assert len(cfg.training.validation_seeds) == 2
+    assert len(cfg.training.validation_seeds) == 6
+    assert cfg.training.plot_eval_stride == 50
+    assert cfg.training.plot_eval_ema_span == 4
 
 
 def test_utm36n_grid_625_cells_and_transforms() -> None:
