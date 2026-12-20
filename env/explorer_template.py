@@ -64,7 +64,7 @@ a:hover{text-decoration:underline;color:var(--accent-hover);}
 .nav-tab{padding:8px 14px;border-radius:8px;border:1px solid transparent;background:var(--panel2);color:var(--muted);font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;transition:all .15s;display:inline-flex;align-items:center;gap:6px;}
 .nav-tab:hover{color:var(--text);background:#e2e8f0;border-color:var(--border);}
 .nav-tab.active{background:#0f172a;color:#ffffff;border-color:#0f172a;box-shadow:0 2px 6px rgba(15,23,42,.18);}
-.nav-tab.nav-cta{margin-left:auto;background:linear-gradient(135deg,#0284c7,#0ea5e9);color:#ffffff;border-color:#0284c7;box-shadow:0 2px 10px rgba(2,132,199,.32);padding:8px 16px;}
+.nav-tab.nav-cta{order:-1;background:linear-gradient(135deg,#0284c7,#0ea5e9);color:#ffffff;border-color:#0284c7;box-shadow:0 2px 10px rgba(2,132,199,.32);padding:8px 16px;}
 .nav-tab.nav-cta:hover{background:linear-gradient(135deg,#0369a1,#0284c7);color:#ffffff;transform:translateY(-1px);}
 .nav-tab.nav-cta.active{background:#0369a1;box-shadow:0 0 0 3px rgba(2,132,199,.25);}
 .nav-badge{padding:1px 7px;border-radius:999px;font-size:10.5px;background:#e2e8f0;color:#334155;font-weight:700;}

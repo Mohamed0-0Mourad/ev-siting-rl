@@ -515,7 +515,6 @@ def _collect_raw_physical_layers(
     poi_raw: np.ndarray | None = None
     road_raw: np.ndarray | None = None
     sub_dist_raw: np.ndarray | None = None
-    substations_wgs84: list[list[float]] = []
 
     if raw_root is not None:
         raw_store = RawGeoStore(raw_root, slug)
@@ -563,31 +562,6 @@ def _collect_raw_physical_layers(
                         infra, centers, config.fusion.max_substation_dist_m
                     )
                     sub_dist_raw = dists.reshape(grid.shape)
-                    # Extract substation/transformer WGS84 coordinates for map pins
-                    class_col = (
-                        "infrastructure_class"
-                        if "infrastructure_class" in infra.columns
-                        else "class"
-                    )
-                    if class_col in infra.columns:
-                        classes = infra[class_col].astype("string").str.lower()
-                        selected = infra.loc[classes.isin(["substation", "transformer"])]
-                    else:
-                        selected = infra.iloc[0:0]
-                    if selected.empty and "subtype" in infra.columns:
-                        selected = infra.loc[
-                            infra["subtype"].astype("string").str.lower() == "power"
-                        ]
-                    sub_pts: list[list[float]] = []
-                    for geom in selected.geometry:
-                        if geom is None or geom.is_empty:
-                            continue
-                        pt = geom if geom.geom_type == "Point" else geom.centroid
-                        lon, lat = transform_point(
-                            pt.x, pt.y, src_epsg=UTM36N_EPSG, dst_epsg=WGS84_EPSG
-                        )
-                        sub_pts.append([round(lat, 6), round(lon, 6)])
-                    substations_wgs84 = sub_pts
             except (OSError, ValueError):
                 pass
 
@@ -632,7 +606,6 @@ def _collect_raw_physical_layers(
             "Distance to Power Substation",
             "m",
         ),
-        "_substations_wgs84": substations_wgs84,
     }
 
 
@@ -849,7 +822,6 @@ def export_presentation_explorer(
         },
         "run_info": resolved_run_info,
         "grid": _build_grid_geometry(grid),
-        "substations": phys.get("_substations_wgs84", []),
         "channels": channels_meta,
         "static_layers": static_layers,
         "rollouts": rollouts,
