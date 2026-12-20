@@ -12,7 +12,6 @@ dependencies = [
     "geopandas>=1.0",
     "shapely>=2.0",
     "gymnasium>=1.0",
-    "torch>=2.2",
     "folium>=0.17",
     "rasterio>=1.4",
     "affine>=2.4",
@@ -25,6 +24,10 @@ dependencies = [
     "matplotlib>=3.8",
     "scipy>=1.11",
 ]
+
+[project.optional-dependencies]
+cpu = ["torch>=2.2"]
+cu132 = ["torch>=2.2"]
 
 [project.scripts]
 ev-fetch = "core.cli:main"
@@ -40,6 +43,23 @@ build-backend = "setuptools.build_meta"
 
 [tool.uv]
 package = true
+conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { index = "pytorch-cu132", extra = "cu132", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
 
 [tool.setuptools]
 py-modules = ["train", "evaluate"]

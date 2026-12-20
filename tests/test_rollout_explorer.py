@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +13,12 @@ from core.config import load_config
 from env.ev_env import ARRAY_NAMES
 from env.rollout_explorer import export_presentation_explorer
 from utils.io import TensorStore
+
+
+def _extract_payload(html_text: str) -> dict:
+    match = re.search(r"const DATA = (\{.*?\});\n", html_text)
+    assert match is not None
+    return json.loads(match.group(1).replace("<\\/", "</"))
 
 
 def test_export_presentation_explorer(tmp_path: Path) -> None:
@@ -55,5 +63,42 @@ def test_export_presentation_explorer(tmp_path: Path) -> None:
         "random",
         "initial_demand_raw",
         "Esri",
+        "Offline Canvas",
     ):
         assert token in content
+
+    payload = _extract_payload(content)
+    assert payload["benchmark"]["source"] == "rollout_fallback"
+    assert len(payload["benchmark"]["rows"]) == 4
+    assert payload["statistics"]["present"] is False
+    assert payload["training"] is None
+    assert payload["run_info"] is None
+
+
+def test_export_presentation_explorer_with_real_outputs_and_missing_training(tmp_path: Path) -> None:
+    real_out = Path("outputs/west-cairo-10km")
+    if not (real_out / "results_summary.csv").is_file():
+        return
+
+    out_dir = tmp_path / "mounted_out"
+    out_dir.mkdir(parents=True)
+    for name in ("results_summary.csv", "stats_comparison.csv", "results_per_layout.csv"):
+        (out_dir / name).write_text((real_out / name).read_text(encoding="utf-8"), encoding="utf-8")
+    for policy in ("dfcn_dqn", "efficiency_greedy", "reward_greedy", "random"):
+        p_dir = out_dir / policy
+        p_dir.mkdir()
+        (p_dir / "preview.png").write_bytes((real_out / policy / "preview.png").read_bytes())
+
+    out_html = export_presentation_explorer(
+        config_path=Path("configs/env_config.yaml"),
+        output_path=out_dir / "presentation_explorer.html",
+        device="cpu",
+    )
+    payload = _extract_payload(out_html.read_text(encoding="utf-8"))
+    assert payload["benchmark"]["source"] == "csv"
+    assert len(payload["benchmark"]["columns"]) == 32
+    assert len(payload["statistics"]["columns"]) == 12
+    assert len(payload["statistics"]["per_layout"]) == 144
+    assert payload["training"] is None
+    assert payload["run_info"] is None
+    assert payload["previews"]["dfcn_dqn"]["png"] == "dfcn_dqn/preview.png"

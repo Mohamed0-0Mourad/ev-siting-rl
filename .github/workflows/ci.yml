@@ -22,10 +22,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra cpu
 
       - name: Sanity-check package imports
-        run: uv run python -c "import core, utils, sources, env, models; print('All packages imported successfully')"
+        run: uv run --extra cpu python -c "import core, utils, sources, env, models; print('All packages imported successfully')"
 
       - name: Run unit tests on CPU
-        run: uv run pytest -v
+        run: uv run --extra cpu pytest -v

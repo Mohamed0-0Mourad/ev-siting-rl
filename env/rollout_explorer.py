@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +21,19 @@ from env.baselines import (
     RewardGreedyPolicy,
 )
 from env.ev_env import EVSitingEnv
+from env.explorer_template import render_showcase_html
 from models.dqn_agent import VanillaDQNAgent
+from sources.fusion import (
+    _effective_costs,
+    _grid_cells,
+    _point_cell,
+    _population_counts,
+    _read_layer,
+    _substation_distances,
+    _vector_layer_names,
+)
 from utils.crs import UTM36N_EPSG, WGS84_EPSG, transform_point
+from utils.io import RawGeoStore
 from utils.seed import set_global_seed
 
 
@@ -275,12 +288,336 @@ def _record_policy_rollout(
     }
 
 
+def _parse_csv_scalar(value: str) -> int | float | str | None:
+    text = value.strip()
+    if text == "":
+        return None
+    try:
+        if text.isdigit() or (text.startswith("-") and text[1:].isdigit()):
+            return int(text)
+    except ValueError:
+        pass
+    try:
+        num = float(text)
+        return num if math.isfinite(num) else None
+    except ValueError:
+        return text
+
+
+def _read_csv_records(path: Path) -> tuple[list[str], list[dict[str, Any]]]:
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        columns = list(reader.fieldnames or ())
+        rows = [
+            {col: _parse_csv_scalar(raw.get(col, "")) for col in columns}
+            for raw in reader
+        ]
+    return columns, rows
+
+
+def _resolve_artifacts_dir(
+    config: EnvConfig,
+    output_path: Path,
+    artifacts_dir: Path | str | None,
+) -> Path:
+    if artifacts_dir is not None:
+        return Path(artifacts_dir).resolve()
+    out_dir = output_path.resolve().parent
+    markers = ("results_summary.csv", "stats_comparison.csv", "dfcn_dqn")
+    if any((out_dir / marker).exists() for marker in markers):
+        return out_dir
+    if not config.paths.processed_dir.is_absolute():
+        slug_dir = (Path("outputs") / config.study_area.slug).resolve()
+        if (slug_dir / "results_summary.csv").is_file() or (slug_dir / "dfcn_dqn").is_dir():
+            return slug_dir
+    return out_dir
+
+
+def _rel_href(target: Path, base_dir: Path) -> str:
+    return Path(os.path.relpath(target.resolve(), base_dir.resolve())).as_posix()
+
+
+def _fallback_benchmark(
+    rollouts: dict[str, dict[str, Any]],
+    config: EnvConfig,
+    env: EVSitingEnv,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    columns = [
+        "policy", "seed", "steps", "total_stations", "tier1_count", "tier2_count",
+        "tier2_share_pct", "initial_budget", "budget_spent", "remaining_budget",
+        "budget_utilization_pct", "avg_capex_per_station", "initial_total_demand",
+        "served_demand", "residual_demand", "demand_coverage_pct",
+        "demand_per_100k_spent", "total_overlap_penalty", "mean_overlap_penalty",
+        "total_reward",
+    ]
+    init_demand = float(np.sum(env.initial_demand_raw, dtype=np.float64))
+    rows: list[dict[str, Any]] = []
+    for policy_name, rollout in rollouts.items():
+        steps = rollout["steps"]
+        last = steps[-1]
+        placed = [s["action"] for s in steps[1:] if s.get("action")]
+        t1 = sum(1 for a in placed if a["tier"] == 1)
+        t2 = sum(1 for a in placed if a["tier"] == 2)
+        total_st = t1 + t2
+        spent = float(env.initial_budget) - float(last["remaining_budget"])
+        served = float(last["cumulative_served_demand"])
+        overlap = float(last["cumulative_overlap"])
+        rows.append(
+            {
+                "policy": policy_name,
+                "seed": int(config.seed),
+                "steps": len(placed),
+                "total_stations": total_st,
+                "tier1_count": t1,
+                "tier2_count": t2,
+                "tier2_share_pct": (100.0 * t2 / total_st) if total_st else 0.0,
+                "initial_budget": float(env.initial_budget),
+                "budget_spent": spent,
+                "remaining_budget": float(last["remaining_budget"]),
+                "budget_utilization_pct": (100.0 * spent / env.initial_budget) if env.initial_budget else 0.0,
+                "avg_capex_per_station": (spent / total_st) if total_st else 0.0,
+                "initial_total_demand": init_demand,
+                "served_demand": served,
+                "residual_demand": float(last["residual_demand_total"]),
+                "demand_coverage_pct": float(last["coverage_pct"]),
+                "demand_per_100k_spent": (served / (spent / 100_000.0)) if spent > 0 else 0.0,
+                "total_overlap_penalty": overlap,
+                "mean_overlap_penalty": (overlap / len(placed)) if placed else 0.0,
+                "total_reward": float(last["cumulative_reward"]),
+            }
+        )
+    return columns, rows
+
+
+def _collect_training_data(
+    art_dir: Path,
+    out_dir: Path,
+) -> dict[str, Any] | None:
+    training_dir = art_dir / "training"
+    if not training_dir.is_dir():
+        return None
+    curve_png = training_dir / "dfcn_dqn_curve.png"
+    csv_candidates = sorted(training_dir.glob("dfcn_dqn_seed*.csv"))
+    csv_path = csv_candidates[0] if csv_candidates else None
+    if not curve_png.is_file() and csv_path is None:
+        return None
+
+    train_rows: list[list[Any]] = []
+    eval_rows: list[dict[str, Any]] = []
+    if csv_path is not None and csv_path.is_file():
+        _, records = _read_csv_records(csv_path)
+        for rec in records:
+            phase = str(rec.get("phase", "")).strip()
+            if phase == "train":
+                train_rows.append(
+                    [
+                        int(rec.get("episode") or 0),
+                        round(float(rec.get("epsilon") or 0.0), 4),
+                        int(rec.get("warm_k") or 0),
+                        round(float(rec.get("episode_reward") or 0.0), 4),
+                        int(rec.get("episode_steps") or 0),
+                        round(float(rec.get("coverage_pct") or 0.0), 3),
+                        round(float(rec.get("loss") or 0.0), 5),
+                        int(rec.get("gradient_steps") or 0),
+                    ]
+                )
+            elif phase == "eval":
+                eval_rows.append(
+                    {
+                        "episode": int(rec.get("episode") or 0),
+                        "episode_reward": round(float(rec.get("episode_reward") or 0.0), 4),
+                        "episode_steps": int(rec.get("episode_steps") or 0),
+                        "coverage_pct": round(float(rec.get("coverage_pct") or 0.0), 3),
+                        "warm_reward_mean": round(float(rec.get("warm_reward_mean") or 0.0), 4),
+                        "warm_reward_std": round(float(rec.get("warm_reward_std") or 0.0), 4),
+                        "warm_coverage_pct_mean": round(float(rec.get("warm_coverage_pct_mean") or 0.0), 3),
+                        "warm_coverage_pct_std": round(float(rec.get("warm_coverage_pct_std") or 0.0), 3),
+                        "gradient_steps": int(rec.get("gradient_steps") or 0),
+                    }
+                )
+    return {
+        "curve_png": _rel_href(curve_png, out_dir) if curve_png.is_file() else None,
+        "csv_path": _rel_href(csv_path, out_dir) if csv_path is not None else None,
+        "train_rows": train_rows,
+        "eval_rows": eval_rows,
+    }
+
+
+def _collect_previews_and_downloads(
+    art_dir: Path,
+    out_dir: Path,
+    policies: tuple[str, ...],
+) -> tuple[dict[str, dict[str, str | None]], list[dict[str, Any]]]:
+    previews: dict[str, dict[str, str | None]] = {}
+    downloads: list[dict[str, Any]] = []
+
+    def _add_dl(label: str, path: Path, category: str) -> str | None:
+        if not path.is_file():
+            return None
+        href = _rel_href(path, out_dir)
+        downloads.append(
+            {
+                "label": label,
+                "path": href,
+                "category": category,
+                "size_bytes": path.stat().st_size,
+            }
+        )
+        return href
+
+    for name, label in (
+        ("results_summary.csv", "Cross-Policy Summary (32 cols)"),
+        ("stats_comparison.csv", "Paired Statistical Tests (12 cols)"),
+        ("results_per_layout.csv", "Per-Layout Warm-Start Results (144 rows)"),
+        ("run_info.json", "Docker Run Metadata (run_info.json)"),
+    ):
+        _add_dl(label, art_dir / name, "Evaluation Tables & Metadata")
+
+    training_dir = art_dir / "training"
+    if training_dir.is_dir():
+        _add_dl("Training Diagnostic Curve (PNG)", training_dir / "dfcn_dqn_curve.png", "Training Diagnostics")
+        for csv_file in sorted(training_dir.glob("dfcn_dqn_seed*.csv")):
+            _add_dl(f"Training Log ({csv_file.name})", csv_file, "Training Diagnostics")
+
+    for policy in policies:
+        p_dir = art_dir / policy
+        png_href = _add_dl(f"{policy} — Diagnostic Sheet (PNG)", p_dir / "preview.png", "Policy Maps & GeoPackages")
+        html_href = _add_dl(f"{policy} — Interactive Folium Map (HTML)", p_dir / "preview.html", "Policy Maps & GeoPackages")
+        gpkg_href = _add_dl(f"{policy} — GIS Layers (GeoPackage)", p_dir / "preview.gpkg", "Policy Maps & GeoPackages")
+        if png_href or html_href or gpkg_href:
+            previews[policy] = {"png": png_href, "html": html_href, "gpkg": gpkg_href}
+
+    return previews, downloads
+
+
+def _collect_raw_physical_layers(
+    config: EnvConfig,
+    env: EVSitingEnv,
+    grid: GridSpec,
+) -> dict[str, tuple[np.ndarray, str, str]]:
+    """Load true scale-ful physical units from data/raw when available, with safe fallbacks."""
+    slug = config.study_area.slug
+    allow_raw = (not config.paths.processed_dir.is_absolute()) or (
+        config.paths.raw_dir.is_absolute()
+    )
+
+    raw_root: Path | None = None
+    if allow_raw:
+        candidate = Path(config.paths.raw_dir)
+        if not candidate.is_dir() and not candidate.is_absolute():
+            repo_raw = Path(__file__).resolve().parent.parent / candidate
+            if repo_raw.is_dir():
+                candidate = repo_raw
+        if (candidate / slug).is_dir():
+            raw_root = candidate
+
+    pop_raw: np.ndarray | None = None
+    poi_raw: np.ndarray | None = None
+    road_raw: np.ndarray | None = None
+    sub_dist_raw: np.ndarray | None = None
+
+    if raw_root is not None:
+        raw_store = RawGeoStore(raw_root, slug)
+        wp_path = raw_store.root_dir / "worldpop" / "population_counts_100m.tif"
+        if wp_path.is_file():
+            try:
+                pop_raw = _population_counts(wp_path, grid)
+            except (OSError, ValueError):
+                pop_raw = None
+
+        gpkg_path = raw_store.gpkg_path
+        if gpkg_path.is_file():
+            try:
+                layer_names = _vector_layer_names(gpkg_path)
+                if "overture_places" in layer_names:
+                    places = _read_layer(raw_store, layer_names, "overture_places")
+                    counts = np.zeros(grid.shape, dtype=np.float64)
+                    for geom in places.geometry:
+                        if geom is None or geom.is_empty or not geom.is_valid:
+                            continue
+                        pt = geom if geom.geom_type == "Point" else geom.representative_point()
+                        cell = _point_cell(grid, pt.x, pt.y)
+                        if cell is not None:
+                            counts[cell] += 1.0
+                    poi_raw = counts
+
+                if "overture_segments" in layer_names:
+                    cells, _ = _grid_cells(grid)
+                    segs = _read_layer(raw_store, layer_names, "overture_segments")
+                    road_m = np.zeros(grid.num_cells, dtype=np.float64)
+                    sindex = cells.sindex
+                    for geom in segs.geometry:
+                        if geom is None or geom.is_empty or not geom.is_valid:
+                            continue
+                        for idx in sindex.query(geom, predicate="intersects"):
+                            length = geom.intersection(cells.geometry.iloc[int(idx)]).length
+                            if length > 0.0:
+                                road_m[int(idx)] += length
+                    road_raw = road_m.reshape(grid.shape)
+
+                if "overture_infrastructure" in layer_names:
+                    infra = _read_layer(raw_store, layer_names, "overture_infrastructure")
+                    centers = grid.cell_centers_utm()
+                    dists, _ = _substation_distances(
+                        infra, centers, config.fusion.max_substation_dist_m
+                    )
+                    sub_dist_raw = dists.reshape(grid.shape)
+            except (OSError, ValueError):
+                pass
+
+    if sub_dist_raw is None:
+        costs = _effective_costs(config)
+        beta_t1 = costs["beta_grid_t1"]
+        if beta_t1 > 1e-8:
+            base_part = costs["base_cost_t1"] * (
+                1.0 + config.fusion.alpha_site * env.layers["building_coverage_ratio"]
+            )
+            sub_dist_raw = np.maximum(
+                (env.layers["capex_tier1"] - base_part) / beta_t1, 0.0
+            )
+        else:
+            sub_dist_raw = (
+                1.0 - env.layers["substation_proximity"]
+            ) * config.fusion.max_substation_dist_m
+
+    return {
+        "pop_norm": (
+            (pop_raw, "Population (Residents)", "residents")
+            if pop_raw is not None
+            else (env.layers["pop_norm"], "Population Density", "index [0-1]")
+        ),
+        "poi_attractiveness": (
+            (poi_raw, "POI Count", "POIs")
+            if poi_raw is not None
+            else (env.layers["poi_attractiveness"], "POI Attractiveness", "index [0-1]")
+        ),
+        "road_corridor_density": (
+            (road_raw, "Road Network Length", "m")
+            if road_raw is not None
+            else (env.layers["road_corridor_density"], "Road Corridor Density", "index [0-1]")
+        ),
+        "building_coverage_ratio": (
+            env.layers["building_coverage_ratio"] * 100.0,
+            "Building Footprint Coverage",
+            "% area",
+        ),
+        "substation_proximity": (
+            sub_dist_raw,
+            "Distance to Power Substation",
+            "m",
+        ),
+    }
+
+
 def export_presentation_explorer(
     config_path: Path | str = Path("configs/env_config.yaml"),
     output_path: Path | str = Path("presentation_explorer.html"),
     device: str = "cpu",
+    *,
+    artifacts_dir: Path | str | None = None,
+    run_info: dict[str, Any] | None = None,
 ) -> Path:
-    """Export the self-contained satellite rollout HTML explorer."""
+    """Export the self-contained satellite rollout & benchmark showcase HTML."""
     config = load_config(config_path)
     set_global_seed(config.seed)
     env = EVSitingEnv(config)
@@ -291,9 +628,14 @@ def export_presentation_explorer(
         action_dim=env.num_actions,
         device=device,
     )
+    repo_weights = Path(__file__).resolve().parent.parent / "weights"
     ckpt = Path("weights") / "dfcn_dqn_best.pt"
     if not ckpt.is_file():
         ckpt = Path("weights") / "dfcn_dqn_final.pt"
+    if not ckpt.is_file() and (repo_weights / "dfcn_dqn_best.pt").is_file():
+        ckpt = repo_weights / "dfcn_dqn_best.pt"
+    if not ckpt.is_file() and (repo_weights / "dfcn_dqn_final.pt").is_file():
+        ckpt = repo_weights / "dfcn_dqn_final.pt"
     if ckpt.is_file():
         agent.load(ckpt, device=device)
 
@@ -307,21 +649,22 @@ def export_presentation_explorer(
     centers = grid.cell_centers_utm().reshape(grid.rows, grid.cols, 2)
     utm_x = centers[:, :, 0]
     utm_y = centers[:, :, 1]
+    phys = _collect_raw_physical_layers(config, env, grid)
 
     static_specs = [
         ("initial_demand_raw", "Initial Demand", "demand units", "identity", "raw_source",
          env.layers["initial_demand_raw"],
          np.clip(env.layers["initial_demand_raw"] / env.demand_norm_scale, 0.0, 1.0)),
-        ("pop_norm", "Population Density", "index [0-1]", "minmax", "raw_source",
-         env.layers["pop_norm"], env.layers["pop_norm"]),
-        ("poi_attractiveness", "POI Attractiveness", "index [0-1]", "minmax", "raw_source",
-         env.layers["poi_attractiveness"], env.layers["poi_attractiveness"]),
-        ("road_corridor_density", "Road Corridor Density", "index [0-1]", "minmax", "raw_source",
-         env.layers["road_corridor_density"], env.layers["road_corridor_density"]),
-        ("building_coverage_ratio", "Building Coverage Ratio", "ratio [0-1]", "identity", "raw_source",
-         env.layers["building_coverage_ratio"], env.layers["building_coverage_ratio"]),
-        ("substation_proximity", "Substation Proximity", "index [0-1]", "minmax", "raw_source",
-         env.layers["substation_proximity"], env.layers["substation_proximity"]),
+        ("pop_norm", phys["pop_norm"][1], phys["pop_norm"][2], "minmax", "raw_source",
+         phys["pop_norm"][0], env.layers["pop_norm"]),
+        ("poi_attractiveness", phys["poi_attractiveness"][1], phys["poi_attractiveness"][2], "minmax", "raw_source",
+         phys["poi_attractiveness"][0], env.layers["poi_attractiveness"]),
+        ("road_corridor_density", phys["road_corridor_density"][1], phys["road_corridor_density"][2], "minmax", "raw_source",
+         phys["road_corridor_density"][0], env.layers["road_corridor_density"]),
+        ("building_coverage_ratio", phys["building_coverage_ratio"][1], phys["building_coverage_ratio"][2], "identity", "raw_source",
+         phys["building_coverage_ratio"][0], env.layers["building_coverage_ratio"]),
+        ("substation_proximity", phys["substation_proximity"][1], phys["substation_proximity"][2], "minmax", "raw_source",
+         phys["substation_proximity"][0], env.layers["substation_proximity"]),
         ("capex_tier1", "Tier 1 (AC) CapEx", "EGP", "identity", "raw_source",
          env.layers["capex_tier1"],
          env.layers["capex_tier1"] / max(float(env.layers["capex_tier1"].max()), 1.0)),
@@ -382,307 +725,122 @@ def export_presentation_explorer(
 
     rollouts = {p.name: _record_policy_rollout(config, p, config.seed) for p in policies}
 
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    art_dir = _resolve_artifacts_dir(config, out, artifacts_dir)
+    out_dir = out.resolve().parent
+
+    summary_csv = art_dir / "results_summary.csv"
+    if summary_csv.is_file():
+        bench_cols, bench_rows = _read_csv_records(summary_csv)
+        bench_source = "csv"
+    else:
+        bench_cols, bench_rows = _fallback_benchmark(rollouts, config, env)
+        bench_source = "rollout_fallback"
+
+    stats_csv = art_dir / "stats_comparison.csv"
+    per_layout_csv = art_dir / "results_per_layout.csv"
+    if stats_csv.is_file():
+        stats_cols, stats_rows = _read_csv_records(stats_csv)
+        _, per_layout_rows = (
+            _read_csv_records(per_layout_csv) if per_layout_csv.is_file() else ([], [])
+        )
+        statistics_payload: dict[str, Any] = {
+            "present": True,
+            "columns": stats_cols,
+            "rows": stats_rows,
+            "per_layout": per_layout_rows,
+        }
+    else:
+        statistics_payload = {
+            "present": False,
+            "columns": [],
+            "rows": [],
+            "per_layout": [],
+        }
+
+    resolved_run_info = run_info
+    if resolved_run_info is None and (art_dir / "run_info.json").is_file():
+        try:
+            resolved_run_info = json.loads((art_dir / "run_info.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            resolved_run_info = None
+
+    previews, downloads = _collect_previews_and_downloads(
+        art_dir, out_dir, tuple(p.name for p in policies)
+    )
+    training_payload = _collect_training_data(art_dir, out_dir)
+
+    t1_cfg = config.tiers.tier_1_ac
+    t2_cfg = config.tiers.tier_2_dc
     payload = {
         "study_area": {
             "slug": config.study_area.slug,
             "crs_epsg": UTM36N_EPSG,
+            "bbox": list(config.study_area.bbox),
+            "rows": int(grid.rows),
+            "cols": int(grid.cols),
+            "num_cells": int(grid.num_cells),
+            "max_chargers_per_cell": int(config.max_chargers_per_cell),
+            "max_steps": int(config.max_steps),
             "initial_budget": float(env.initial_budget),
             "initial_total_demand": float(np.sum(env.initial_demand_raw, dtype=np.float64)),
+            "demand_norm_scale": float(env.demand_norm_scale),
+            "reward_weights": {
+                "demand_coverage": float(config.w_demand),
+                "capex_penalty": float(config.w_capex),
+                "overlap_penalty": float(config.w_overlap),
+            },
+            "tiers": {
+                "tier_1": {
+                    "name": t1_cfg.name,
+                    "power_kw": float(t1_cfg.power_kw),
+                    "catchment_radius_m": float(t1_cfg.catchment_radius_m),
+                    "hardware_capex": float(t1_cfg.hardware_capex),
+                    "site_prep_capex": float(t1_cfg.site_prep_capex),
+                    "grid_upgrade_capex": float(t1_cfg.grid_upgrade_capex),
+                    "eta": float(config.fusion.eta_t1),
+                    "lambda_m": float(config.fusion.lambda_t1_m),
+                },
+                "tier_2": {
+                    "name": t2_cfg.name,
+                    "power_kw": float(t2_cfg.power_kw),
+                    "catchment_radius_m": float(t2_cfg.catchment_radius_m),
+                    "hardware_capex": float(t2_cfg.hardware_capex),
+                    "site_prep_capex": float(t2_cfg.site_prep_capex),
+                    "grid_upgrade_capex": float(t2_cfg.grid_upgrade_capex),
+                    "eta": float(config.fusion.eta_t2),
+                    "lambda_m": float(config.fusion.lambda_t2_m),
+                },
+            },
             "lambda_t1_m": float(config.fusion.lambda_t1_m),
             "lambda_t2_m": float(config.fusion.lambda_t2_m),
+            "checkpoint_used": ckpt.name if ckpt.is_file() else "untrained",
+            "buildable_cells": int(np.sum(env.feasibility_mask)),
+            "existing_t1_total": int(np.sum(env.layers["existing_tier1_count"])),
+            "existing_t2_total": int(np.sum(env.layers["existing_tier2_count"])),
         },
+        "run_info": resolved_run_info,
         "grid": _build_grid_geometry(grid),
         "channels": channels_meta,
         "static_layers": static_layers,
         "rollouts": rollouts,
+        "benchmark": {
+            "source": bench_source,
+            "std_convention": "population (ddof=0, N=36)",
+            "columns": bench_cols,
+            "rows": bench_rows,
+        },
+        "statistics": statistics_payload,
+        "previews": previews,
+        "downloads": downloads,
+        "training": training_payload,
     }
 
     html = _render_html(payload)
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     return out
 
 
 def _render_html(payload: dict[str, Any]) -> str:
-    data_json = json.dumps(payload, separators=(",", ":"))
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>West Cairo EV Siting — Rollout Explorer</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>
-:root{{--bg:#0f172a;--panel:#1e293b;--border:#334155;--text:#f8fafc;--muted:#94a3b8;--accent:#38bdf8;--t1:#22c55e;--t2:#f97316;}}
-*{{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif;}}
-body{{background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden;}}
-#sidebar{{width:350px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;padding:12px;gap:10px;}}
-#main{{flex:1;display:flex;flex-direction:column;position:relative;}}
-#maps{{flex:1;display:flex;gap:2px;background:var(--border);}}
-.map-pane{{flex:1;position:relative;background:#0b1120;}}
-.map-div{{width:100%;height:100%;}}
-#timeline{{background:var(--panel);border-top:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:8px;}}
-.card{{background:#0f172a;border:1px solid var(--border);border-radius:8px;padding:10px;}}
-.card h3{{font-size:12px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;letter-spacing:.04em;}}
-.tabs{{display:flex;gap:4px;flex-wrap:wrap;}}
-.tab{{padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:#1e293b;color:var(--text);cursor:pointer;font-size:12px;}}
-.tab.active{{background:var(--accent);color:#0f172a;font-weight:600;border-color:var(--accent);}}
-.row{{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin:4px 0;}}
-select,input[type=range]{{background:#1e293b;color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 6px;font-size:12px;}}
-.kpis{{display:grid;grid-template-columns:1fr 1fr;gap:6px;}}
-.kpi{{background:#1e293b;padding:6px 8px;border-radius:6px;}}
-.kpi .val{{font-size:14px;font-weight:700;color:var(--accent);}}
-.kpi .lbl{{font-size:10px;color:var(--muted);}}
-#tooltip{{position:fixed;pointer-events:none;background:rgba(15,23,42,.95);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;z-index:9999;display:none;max-width:280px;line-height:1.4;}}
-.colorbar{{height:10px;border-radius:4px;background:linear-gradient(90deg,#313695,#4575b4,#abd9e9,#fee090,#f46d43,#a50026);margin:4px 0;}}
-svg.spark{{width:100%;height:48px;background:#1e293b;border-radius:4px;}}
-</style>
-</head>
-<body>
-<div id="sidebar">
-  <div class="card">
-    <h3>Policy &amp; Comparison</h3>
-    <div class="tabs" id="policy-tabs"></div>
-    <div class="row" style="margin-top:8px;">
-      <label><input type="checkbox" id="compare-toggle"/> Side-by-Side Compare</label>
-      <select id="compare-select" disabled></select>
-    </div>
-  </div>
-  <div class="card">
-    <h3>Layer &amp; Value Scale</h3>
-    <div class="row">
-      <span>Channel</span>
-      <select id="layer-select"></select>
-    </div>
-    <div class="row">
-      <span>Scale</span>
-      <select id="scale-select">
-        <option value="raw">Physical (De-normalized)</option>
-        <option value="norm">Normalized [0, 1]</option>
-      </select>
-    </div>
-    <div class="row">
-      <label><input type="checkbox" id="stretch-toggle" checked/> 2%–98% Percentile Stretch</label>
-    </div>
-    <div class="row">
-      <span>Opacity</span>
-      <input type="range" id="opacity-slider" min="0" max="1" step="0.05" value="0.65"/>
-    </div>
-    <div class="colorbar"></div>
-    <div class="row"><span id="cb-min">0</span><span id="cb-unit"></span><span id="cb-max">1</span></div>
-  </div>
-  <div class="card">
-    <h3>Step KPIs (t = <span id="kpi-t">0</span>)</h3>
-    <div class="kpis" id="kpi-grid"></div>
-  </div>
-  <div class="card">
-    <h3>Reward &amp; Coverage Trajectory</h3>
-    <svg class="spark" id="spark-reward"></svg>
-    <svg class="spark" id="spark-cov" style="margin-top:4px;"></svg>
-  </div>
-</div>
-<div id="main">
-  <div id="maps">
-    <div class="map-pane"><div id="map-left" class="map-div"></div></div>
-    <div class="map-pane" id="pane-right" style="display:none;"><div id="map-right" class="map-div"></div></div>
-  </div>
-  <div id="timeline">
-    <div class="row">
-      <button class="tab" id="play-btn">Play</button>
-      <select id="speed-select"><option value="1000">0.5x</option><option value="500" selected>1x</option><option value="250">2x</option></select>
-      <input type="range" id="t-slider" min="0" max="0" value="0" style="flex:1;"/>
-      <span id="t-label">t = 0 / 0</span>
-    </div>
-  </div>
-</div>
-<div id="tooltip"></div>
-<script>
-const DATA = {data_json};
-const POLICIES = Object.keys(DATA.rollouts);
-let state = {{
-  policy: POLICIES[0],
-  compare: false,
-  comparePolicy: POLICIES[1] || POLICIES[0],
-  layer: "residual_demand",
-  scale: "raw",
-  stretch: true,
-  opacity: 0.65,
-  t: 0,
-  playing: false,
-  timer: null
-}};
-
-function viridisColor(v) {{
-  const stops = [[49,54,149],[69,117,180],[171,217,233],[254,224,144],[244,109,67],[165,0,38]];
-  const x = Math.max(0, Math.min(1, v)) * (stops.length - 1);
-  const i = Math.floor(x), f = x - i;
-  const a = stops[i], b = stops[Math.min(i + 1, stops.length - 1)];
-  return `rgb(${{Math.round(a[0]+(b[0]-a[0])*f)}},${{Math.round(a[1]+(b[1]-a[1])*f)}},${{Math.round(a[2]+(b[2]-a[2])*f)}})`;
-}}
-
-function initMap(divId) {{
-  const map = L.map(divId, {{preferCanvas:true}}).fitBounds(DATA.grid.bounds_wgs84);
-  const tiles = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}", {{
-    attribution:"Esri WorldImagery", maxZoom:18
-  }});
-  tiles.on("tileerror", () => {{ document.getElementById(divId).style.background = "#0b1120"; }});
-  tiles.addTo(map);
-  const gridLayer = L.layerGroup().addTo(map);
-  const markerLayer = L.layerGroup().addTo(map);
-  return {{map, gridLayer, markerLayer}};
-}}
-
-const leftMap = initMap("map-left");
-const rightMap = initMap("map-right");
-leftMap.map.on("moveend", () => {{ if (state.compare) rightMap.map.setView(leftMap.map.getCenter(), leftMap.map.getZoom(), {{animate:false}}); }});
-
-function getGridValues(policyName, t, layerKey, scale) {{
-  const meta = DATA.channels.find(c => c.key === layerKey);
-  if (meta.group === "static") return DATA.static_layers[layerKey][scale];
-  const step = DATA.rollouts[policyName].steps[Math.min(t, DATA.rollouts[policyName].steps.length - 1)];
-  return step.grids[layerKey][scale];
-}}
-
-function renderPane(pane, policyName) {{
-  pane.gridLayer.clearLayers();
-  pane.markerLayer.clearLayers();
-  const vals = getGridValues(policyName, state.t, state.layer, state.scale);
-  const flat = vals.flat().filter(v => v !== null && !Number.isNaN(v)).sort((a,b) => a-b);
-  let vmin = flat.length ? flat[0] : 0, vmax = flat.length ? flat[flat.length-1] : 1;
-  if (state.stretch && flat.length > 10) {{
-    vmin = flat[Math.floor(flat.length * 0.02)];
-    vmax = flat[Math.floor(flat.length * 0.98)];
-  }}
-  if (vmax <= vmin) vmax = vmin + 1e-6;
-  document.getElementById("cb-min").textContent = vmin.toFixed(2);
-  document.getElementById("cb-max").textContent = vmax.toFixed(2);
-  const meta = DATA.channels.find(c => c.key === state.layer);
-  document.getElementById("cb-unit").textContent = state.scale === "raw" ? meta.unit : "norm [0,1]";
-
-  DATA.grid.cells.forEach(cell => {{
-    const v = vals[cell.r][cell.c];
-    const color = v === null ? "rgba(0,0,0,0)" : viridisColor((v - vmin) / (vmax - vmin));
-    const poly = L.polygon(cell.poly, {{
-      color: "rgba(255,255,255,0.08)", weight: 0.5,
-      fillColor: color, fillOpacity: v === null ? 0 : state.opacity
-    }});
-    poly.on("mousemove", (e) => showTooltip(e, cell, policyName));
-    poly.on("mouseout", () => {{ document.getElementById("tooltip").style.display = "none"; }});
-    poly.addTo(pane.gridLayer);
-  }});
-
-  const rollout = DATA.rollouts[policyName];
-  const maxT = Math.min(state.t, rollout.steps.length - 1);
-  for (let i = 1; i <= maxT; i++) {{
-    const act = rollout.steps[i].action;
-    if (!act) continue;
-    const cell = DATA.grid.cells[act.row * DATA.grid.cols + act.col];
-    const col = act.tier === 1 ? "#22c55e" : "#f97316";
-    const rad = act.tier === 1 ? DATA.study_area.lambda_t1_m : DATA.study_area.lambda_t2_m;
-    L.circle([cell.lat, cell.lon], {{radius: rad, color: col, weight: 1, fillOpacity: 0.05}}).addTo(pane.markerLayer);
-    L.circleMarker([cell.lat, cell.lon], {{radius: 5, color: "#fff", weight: 1.5, fillColor: col, fillOpacity: 1}}).addTo(pane.markerLayer);
-  }}
-}}
-
-function showTooltip(e, cell, policyName) {{
-  const tip = document.getElementById("tooltip");
-  const rawV = getGridValues(policyName, state.t, state.layer, "raw")[cell.r][cell.c];
-  const normV = getGridValues(policyName, state.t, state.layer, "norm")[cell.r][cell.c];
-  const meta = DATA.channels.find(c => c.key === state.layer);
-  const step = DATA.rollouts[policyName].steps[Math.min(state.t, DATA.rollouts[policyName].steps.length - 1)];
-  const q1 = step.grids.policy_scores_t1.raw[cell.r][cell.c];
-  const q2 = step.grids.policy_scores_t2.raw[cell.r][cell.c];
-  tip.innerHTML = `<b>Cell (${{cell.r}}, ${{cell.c}})</b><br/>WGS84: ${{cell.lat}}, ${{cell.lon}}<br/>UTM 36N: ${{cell.utm_x}}m, ${{cell.utm_y}}m<br/>Physical: <b>${{rawV ?? "N/A"}}</b> ${{meta.unit}}<br/>Normalized: <b>${{normV ?? "N/A"}}</b><br/>T1 Score: ${{q1 ?? "invalid"}} | T2 Score: ${{q2 ?? "invalid"}}`;
-  tip.style.left = (e.originalEvent.clientX + 12) + "px";
-  tip.style.top = (e.originalEvent.clientY + 12) + "px";
-  tip.style.display = "block";
-}}
-
-function renderSpark(svgId, values, color) {{
-  const svg = document.getElementById(svgId);
-  const w = 300, h = 48;
-  const min = Math.min(...values), max = Math.max(...values, min + 1e-6);
-  const pts = values.map((v, i) => `${{(i / Math.max(values.length - 1, 1)) * w}},${{h - ((v - min) / (max - min)) * (h - 6) - 3}}`).join(" ");
-  svg.innerHTML = `<polyline fill="none" stroke="${{color}}" stroke-width="2" points="${{pts}}"/>`;
-}}
-
-function renderAll() {{
-  const rollout = DATA.rollouts[state.policy];
-  const maxT = rollout.total_steps;
-  const slider = document.getElementById("t-slider");
-  slider.max = maxT;
-  if (state.t > maxT) state.t = maxT;
-  slider.value = state.t;
-  document.getElementById("t-label").textContent = `t = ${{state.t}} / ${{maxT}}`;
-  document.getElementById("kpi-t").textContent = state.t;
-
-  const s = rollout.steps[state.t];
-  document.getElementById("kpi-grid").innerHTML = `
-    <div class="kpi"><div class="val">${{s.coverage_pct}}%</div><div class="lbl">Coverage</div></div>
-    <div class="kpi"><div class="val">${{s.cumulative_reward.toFixed(2)}}</div><div class="lbl">Cum. Reward</div></div>
-    <div class="kpi"><div class="val">${{(s.remaining_budget/1000).toFixed(1)}}k</div><div class="lbl">Rem. Budget</div></div>
-    <div class="kpi"><div class="val">${{s.cumulative_overlap.toFixed(2)}}</div><div class="lbl">Cum. Overlap</div></div>
-  `;
-  renderSpark("spark-reward", rollout.steps.map(x => x.cumulative_reward), "#38bdf8");
-  renderSpark("spark-cov", rollout.steps.map(x => x.coverage_pct), "#22c55e");
-  renderPane(leftMap, state.policy);
-  if (state.compare) renderPane(rightMap, state.comparePolicy);
-}}
-
-function setupUI() {{
-  const tabs = document.getElementById("policy-tabs");
-  const cmpSel = document.getElementById("compare-select");
-  POLICIES.forEach(p => {{
-    const b = document.createElement("button");
-    b.className = "tab" + (p === state.policy ? " active" : "");
-    b.textContent = p;
-    b.onclick = () => {{ state.policy = p; document.querySelectorAll("#policy-tabs .tab").forEach(x => x.classList.remove("active")); b.classList.add("active"); renderAll(); }};
-    tabs.appendChild(b);
-    const opt = document.createElement("option");
-    opt.value = p; opt.textContent = p;
-    cmpSel.appendChild(opt);
-  }});
-  cmpSel.value = state.comparePolicy;
-  cmpSel.onchange = () => {{ state.comparePolicy = cmpSel.value; renderAll(); }};
-  document.getElementById("compare-toggle").onchange = (e) => {{
-    state.compare = e.target.checked;
-    cmpSel.disabled = !state.compare;
-    document.getElementById("pane-right").style.display = state.compare ? "block" : "none";
-    setTimeout(() => {{ leftMap.map.invalidateSize(); rightMap.map.invalidateSize(); renderAll(); }}, 50);
-  }};
-
-  const lSel = document.getElementById("layer-select");
-  DATA.channels.forEach(c => {{
-    const opt = document.createElement("option");
-    opt.value = c.key; opt.textContent = `[${{c.group}}] ${{c.label}}`;
-    lSel.appendChild(opt);
-  }});
-  lSel.value = state.layer;
-  lSel.onchange = () => {{ state.layer = lSel.value; renderAll(); }};
-  document.getElementById("scale-select").onchange = (e) => {{ state.scale = e.target.value; renderAll(); }};
-  document.getElementById("stretch-toggle").onchange = (e) => {{ state.stretch = e.target.checked; renderAll(); }};
-  document.getElementById("opacity-slider").oninput = (e) => {{ state.opacity = parseFloat(e.target.value); renderAll(); }};
-  document.getElementById("t-slider").oninput = (e) => {{ state.t = parseInt(e.target.value, 10); renderAll(); }};
-  document.getElementById("play-btn").onclick = () => {{
-    state.playing = !state.playing;
-    document.getElementById("play-btn").textContent = state.playing ? "Pause" : "Play";
-    if (state.playing) {{
-      const ms = parseInt(document.getElementById("speed-select").value, 10);
-      state.timer = setInterval(() => {{
-        const maxT = DATA.rollouts[state.policy].total_steps;
-        state.t = state.t >= maxT ? 0 : state.t + 1;
-        renderAll();
-      }}, ms);
-    }} else {{
-      clearInterval(state.timer);
-    }}
-  }};
-}}
-
-setupUI();
-renderAll();
-</script>
-</body>
-</html>"""
+    return render_showcase_html(payload)
