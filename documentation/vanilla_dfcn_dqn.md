@@ -254,3 +254,29 @@ guaranteed production policy. Its limitations include:
 * no curriculum beyond uniform warm-start sampling;
 * no learned world model or uncertainty estimate;
 * no neural-network training dependence on GeoPandas, Rasterio, or Matplotlib.
+
+## 8. Architectural Rationale and IEEE References
+
+`DilatedFCNQNetwork` is fixed by the submitted implementation (`feat/5-vanilla-dfcn-dqn`) and is justified as a spatial value-based baseline:
+
+* **Spatial action alignment:** Preserving the $25\times 25$ grid without strided pooling and ending with a `1x1` spatial Q-head aligns Tier 1 (`0..624`) and Tier 2 (`625..1249`) Q-values directly to candidate cells, following dense spatial action-map formulations [1], [2].
+* **Multi-scale catchment coverage:** Stacking dilated $3\times 3$ residual blocks (`dilation = 1, 2, 4`) with `replicate` padding yields a $17\times 17$ receptive field without downsampling or edge-clipping artifacts [3], [4].
+* **Coordinate-aware convolutions:** Including spatial coordinate planes helps shared convolutional filters distinguish boundary and corridor contexts despite translation invariance [5].
+* **Invalid action masking:** Masking invalid actions (`-1e9`) before selection—and zeroing continuation targets when $m_{t+1} = \mathbf{0}$—enforces zoning, capacity, and budget constraints [6].
+* **Off-policy stability:** `GroupNorm` stabilizes feature normalization across variable replay batches [7], paired with experience replay and hard target-network synchronization for vanilla DQN [1].
+
+### References (IEEE)
+
+[1] V. Mnih *et al.*, "Human-level control through deep reinforcement learning," *Nature*, vol. 518, no. 7540, pp. 529–533, Feb. 2015.
+
+[2] J. Wu *et al.*, "Spatial action maps for mobile manipulation," in *Proc. Robot.: Sci. Syst. (RSS)*, 2020.
+
+[3] F. Yu and V. Koltun, "Multi-scale context aggregation by dilated convolutions," in *Proc. Int. Conf. Learn. Represent. (ICLR)*, 2016.
+
+[4] R. Furuta, N. Inoue, and T. Yamasaki, "Fully convolutional network with multi-step reinforcement learning for image processing," in *Proc. AAAI Conf. Artif. Intell.*, 2019.
+
+[5] R. Liu *et al.*, "An intriguing failing of convolutional neural networks and the CoordConv solution," in *Adv. Neural Inf. Process. Syst. (NeurIPS)*, vol. 31, 2018.
+
+[6] S. Huang and S. Ontañón, "A closer look at invalid action masking in policy gradient algorithms," *Proc. Int. FLAIRS Conf.*, vol. 35, 2022.
+
+[7] Y. Wu and K. He, "Group normalization," in *Proc. Eur. Conf. Comput. Vis. (ECCV)*, 2018, pp. 3–19.
